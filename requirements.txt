@@ -14,3 +14,7 @@ anthropic
 langchain
 langchain-anthropic
 python-dotenv==1.0.0
+groq
+apscheduler
+pytest==7.4.3
+pytest-asyncio==0.21.1
