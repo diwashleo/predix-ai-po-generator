@@ -11,7 +11,7 @@ venv/
 
 # Environment variables
 .env
-.env.*
+.env.local
 
 # Distribution / packaging
 build/
