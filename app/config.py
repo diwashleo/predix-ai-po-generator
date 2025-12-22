@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
-from typing import Optional
+from typing import Optional, Literal
+from pydantic import ConfigDict
 
 class Settings(BaseSettings):
     # Database
@@ -8,10 +9,17 @@ class Settings(BaseSettings):
     # Redis
     REDIS_URL: str
     
-    # GROQ
+    # GROQ AI (for development)
     GROQ_API_KEY: str
     GROQ_MODEL: str
     
+    # AI Provider selection
+    AI_PROVIDER: Literal["groq", "anthropic"] = "groq"
+    
+    # Anthropic AI (for production)
+    ANTHROPIC_API_KEY: str
+    ANTHROPIC_MODEL: str
+
     # Security
     JWT_SECRET_KEY: str
     ENCRYPTION_KEY: str
@@ -30,8 +38,10 @@ class Settings(BaseSettings):
     DEFAULT_SAFETY_MULTIPLIER_LOW: float = 1.0
     DEFAULT_SAFETY_MULTIPLIER_HIGH: float = 1.5
     
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
+    model_config = ConfigDict(
+        env_file = ".env",
+        case_sensitive = True,
+        extra="ignore"
+    )
 
 settings = Settings()
