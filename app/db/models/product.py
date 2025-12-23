@@ -1,6 +1,6 @@
 from sqlalchemy import Column, String, Integer, Float, DateTime, JSON, ForeignKey
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.db.session import Base
@@ -28,7 +28,7 @@ class Product(Base):
     sales_data = Column(JSON, nullable=True)  # Matches SalesData model
     ai_classification = Column(JSON, nullable=True)  # Matches AIClassification model
 
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     last_calculated_at = Column(DateTime(timezone=True), nullable=True)  # When risk was last updated
 
     # Relationships
