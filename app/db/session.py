@@ -1,6 +1,10 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.declarative import declarative_base
 from app.config import settings
+
+# Create Base for models
+Base = declarative_base()
 
 # Create engine
 engine = create_engine(
