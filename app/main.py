@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
+from app.api.v1 import products, drafts, chat, sync
+from contextlib import asynccontextmanager
 
 app = FastAPI(
     title="Predix API",
@@ -23,15 +25,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Include API routers
+app.include_router(products.router, prefix="/api/v1")
+app.include_router(drafts.router, prefix="/api/v1")
+app.include_router(chat.router, prefix="/api/v1")
+app.include_router(sync.router, prefix="/api/v1")
+
 @app.get("/")
 async def root():
     """
     Root endpoint - health check.
     """
     return {
-        "message": "PREDIX API is running",
+        "message": "Predix API is running",
         "version": "1.0.0",
-        "environment": settings.ENVIRONMENT
+        "environment": settings.ENVIRONMENT,
+        "ai_provider": settings.AI_PROVIDER
     }
 
 @app.get("/health")
@@ -41,30 +50,36 @@ async def health_check():
     """
     return {
         "status": "healthy",
-        "environment": settings.ENVIRONMENT
+        "environment": settings.ENVIRONMENT,
+        "ai_provider": settings.AI_PROVIDER
     }
 
-
-# Startup event
-@app.on_event("startup")
-async def startup_event():
-    """
-    Run when application starts.
-    Will add background job scheduler here later.
-    """
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # -----------------------------
+    # Startup: Runs when the app starts
+    # -----------------------------
     print("🚀 Predix API starting up...")
     print(f"📝 Environment: {settings.ENVIRONMENT}")
     print(f"🤖 AI Model: {settings.GROQ_MODEL}")
 
+    # Future additions can go here:
+    # - Start background scheduler (e.g., APScheduler)
+    # - Warm up AI models
+    # - Connect to external services
+    # - Load caches, etc.
 
-# Shutdown event
-@app.on_event("shutdown")
-async def shutdown_event():
-    """
-    Run when application shuts down.
-    Will add cleanup code here later.
-    """
+    yield  # ← App runs normally from here
+
+    # -----------------------------
+    # Shutdown: Runs when the app stops
+    # -----------------------------
     print("👋 Predix API shutting down...")
+
+    # Future cleanup can go here:
+    # - Stop background tasks
+    # - Close connections
+    # - Save state if needed
 
 # Run with: uvicorn app.main:app --reload
 if __name__ == "__main__":
