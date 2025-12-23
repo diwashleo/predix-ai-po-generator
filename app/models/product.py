@@ -105,6 +105,17 @@ class ProductResponse(ProductBase):
         description="Whether prediction confidence is low"
     )
     
+    # Change this part:
+    vendor: str = Field(description="Vendor/supplier name")
+
+    @field_validator("vendor", mode="before")
+    @classmethod
+    def extract_vendor_name(cls, v):
+        """Extract vendor name from Vendor object if needed"""
+        if hasattr(v, "name"):
+            return v.name
+        return v  # fallback if already string
+
     model_config = ConfigDict(
         from_attributes = True,  # Allow SQLAlchemy objects
         json_schema_extra = {

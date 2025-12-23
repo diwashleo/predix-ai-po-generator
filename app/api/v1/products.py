@@ -10,7 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Path
 from typing import List, Optional, Literal
 from app.models.product import ProductResponse, ProductDetail, ProductListResponse
 from app.models.common import ErrorResponse
-
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.db.queries.product import query_products, get_product_by_id
 # Create router
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -28,7 +30,8 @@ async def list_products(
         description="Search product title or SKU"
     ),
     page: int = Query(1, ge=1, description="Page number"),
-    limit: int = Query(50, ge=1, le=100, description="Items per page")
+    limit: int = Query(50, ge=1, le=100, description="Items per page"),
+    db: Session = Depends(get_db)
 ):
     """
     Get all products for a store with risk levels.
@@ -51,22 +54,28 @@ async def list_products(
 ```
     """
     
-    # TODO: This will be implemented after Dev 3 creates database query functions
-    # For now, return mock data for testing
+    products, total = query_products(
+        db=db,
+        store_id=store_id,
+        risk=risk,
+        vendor=vendor,
+        search=search,
+        page=page,
+        limit=limit
+    )
     
-    # Placeholder implementation
-    # In real implementation, you would call Dev 3's query function:
-    # products = await db_query_products(store_id, risk, vendor, search, page, limit)
-    
-    raise HTTPException(
-        status_code=501,
-        detail="Not implemented yet - waiting for Dev 3's database queries"
+    return ProductListResponse(
+        products=products,  # Pydantic auto-converts ORM objects
+        total=total,
+        page=page,
+        limit=limit
     )
 
 
 @router.get("/{product_id}", response_model=ProductDetail)
 async def get_product_detail(
-    product_id: str = Path(..., description="Product UUID")
+    product_id: str = Path(..., description="Product UUID"),
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a single product.
@@ -96,7 +105,8 @@ async def get_product_detail(
     #     raise HTTPException(status_code=404, detail="Product not found")
     # return product
     
-    raise HTTPException(
-        status_code=501,
-        detail="Not implemented yet - waiting for Dev 3's database queries"
-    )
+    product = get_product_by_id(db, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    return product  # Direct return — Pydantic handles conversion
