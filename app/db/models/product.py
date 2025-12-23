@@ -35,3 +35,4 @@ class Product(Base):
     store = relationship("Store", back_populates="products")
     vendor = relationship("Vendor", back_populates="products")
     drafts = relationship("Draft", back_populates="product", cascade="all, delete-orphan")
+    sales_history = relationship("SalesHistory", back_populates="product", cascade="all, delete-orphan", order_by="desc(SalesHistory.date)")
