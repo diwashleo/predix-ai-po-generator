@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     # Environment
     ENVIRONMENT: str = "development"
 
+    # Shopify OAuth
+    SHOPIFY_API_KEY: str
+    SHOPIFY_API_SECRET: str
+    SHOPIFY_REDIRECT_URI: str
+    SHOPIFY_SCOPES: str = "read_products,read_inventory,read_orders,read_locations"
+    
     # Risk thresholds (configurable)
     RISK_THRESHOLD_HIGH: int = 7  # days
     RISK_THRESHOLD_MEDIUM: int = 14  # days

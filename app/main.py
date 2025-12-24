@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.api.v1 import products, drafts, chat, sync
 from contextlib import asynccontextmanager
+from app.api.v1 import products, drafts, chat, sync, auth
 
 app = FastAPI(
     title="Predix API",
@@ -30,6 +31,7 @@ app.include_router(products.router, prefix="/api/v1")
 app.include_router(drafts.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
+app.include_router(auth.router, prefix="/api/v1")
 
 @app.get("/")
 async def root():
