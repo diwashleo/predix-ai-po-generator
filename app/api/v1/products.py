@@ -1,19 +1,16 @@
 """
 Products API endpoints.
 Handles product listing, filtering, and detail views.
-
-Note: Database queries are handled by Dev 3.
-We define the API contract and call their query functions.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path
-from typing import List, Optional, Literal
-from app.models.product import ProductResponse, ProductDetail, ProductListResponse
-from app.models.common import ErrorResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from typing import Optional, Literal
+from app.models.product import ProductResponse, ProductDetail, ProductListResponse
 from app.db.session import get_db
-from app.db.queries.product import query_products, get_product_by_id
-# Create router
+from app.db.models.product import Product
+
 router = APIRouter(prefix="/products", tags=["products"])
 
 
@@ -36,36 +33,60 @@ async def list_products(
     """
     Get all products for a store with risk levels.
     
-    Query parameters:
-    - store_id: UUID of the store (required)
-    - risk: Filter by risk level (High/Medium/Safe)
-    - vendor: Filter by vendor name
-    - search: Search in product title or SKU
-    - page: Page number (default: 1)
-    - limit: Items per page (default: 50, max: 100)
-    
-    Returns:
-    - List of products with risk analysis
-    - Pagination metadata
-    
-    Example:
-```
-    GET /api/v1/products?store_id=123&risk=High&page=1&limit=50
-```
+    Supports filtering by risk level, vendor, and text search.
+    Returns paginated results.
     """
     
-    products, total = query_products(
-        db=db,
-        store_id=store_id,
-        risk=risk,
-        vendor=vendor,
-        search=search,
-        page=page,
-        limit=limit
-    )
+    # Build base query
+    query = db.query(Product).filter(Product.store_id == store_id)
+    
+    # Apply filters
+    if risk:
+        query = query.filter(Product.risk_level == risk)
+    
+    if vendor:
+        query = query.filter(Product.vendor.ilike(f"%{vendor}%"))
+    
+    if search:
+        search_pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                Product.title.ilike(search_pattern),
+                Product.sku.ilike(search_pattern)
+            )
+        )
+    
+    # Get total count for pagination
+    total = query.count()
+    
+    # Apply pagination
+    offset = (page - 1) * limit
+    products = query.order_by(Product.risk_level.desc()).offset(offset).limit(limit).all()
+    
+    # Convert to response models
+    product_list = []
+    for p in products:
+        # Safely extract sales data
+        sales_data = p.sales_data or {}
+        daily_avg = float(sales_data.get('daily_avg', 0))
+        days_left = float(p.days_left) if p.days_left else 0.0
+        
+        product_list.append(
+            ProductResponse(
+                id=str(p.id),
+                sku=p.sku or "",
+                title=p.title,
+                vendor=p.vendor or "",
+                current_stock=p.current_stock,
+                daily_avg=daily_avg,
+                days_left=days_left,
+                risk_level=p.risk_level or "Safe",
+                low_confidence=p.low_confidence
+            )
+        )
     
     return ProductListResponse(
-        products=products,  # Pydantic auto-converts ORM objects
+        products=product_list,
         total=total,
         page=page,
         limit=limit
@@ -74,39 +95,45 @@ async def list_products(
 
 @router.get("/{product_id}", response_model=ProductDetail)
 async def get_product_detail(
-    product_id: str = Path(..., description="Product UUID"),
+    product_id: str,
     db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a single product.
     
-    Path parameters:
-    - product_id: UUID of the product
-    
-    Returns:
-    - Full product details including:
-      - Basic info (SKU, title, vendor, stock)
-      - Sales data (30-day history, averages, volatility)
-      - AI classification (category, seasonality, peak months)
-      - Risk analysis (days left, risk level, confidence)
-    
-    Errors:
-    - 404: Product not found
-    
-    Example:
-```
-    GET /api/v1/products/123e4567-e89b-12d3-a456-426614174000
-```
+    Returns full product details including:
+    - Basic info (SKU, title, vendor, stock)
+    - Sales data (30-day history, averages, volatility)
+    - AI classification (category, seasonality, peak months)
+    - Risk analysis (days left, risk level, confidence)
     """
     
-    # TODO: Implement after Dev 3 creates database query
-    # product = await db_get_product_by_id(product_id)
-    # if not product:
-    #     raise HTTPException(status_code=404, detail="Product not found")
-    # return product
+    # Query product
+    product = db.query(Product).filter(Product.id == product_id).first()
     
-    product = get_product_by_id(db, product_id)
     if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
-
-    return product  # Direct return — Pydantic handles conversion
+        raise HTTPException(
+            status_code=404,
+            detail=f"Product with id {product_id} not found"
+        )
+    
+    # Safely extract data
+    sales_data = product.sales_data or {}
+    daily_avg = float(sales_data.get('daily_avg', 0))
+    days_left = float(product.days_left) if product.days_left else 0.0
+    
+    return ProductDetail(
+        id=str(product.id),
+        sku=product.sku or "",
+        title=product.title,
+        vendor=product.vendor or "",
+        current_stock=product.current_stock,
+        daily_avg=daily_avg,
+        days_left=days_left,
+        risk_level=product.risk_level or "Safe",
+        low_confidence=product.low_confidence,
+        sales_data=product.sales_data,
+        ai_classification=product.ai_classification,
+        created_at=product.created_at,
+        last_calculated_at=product.last_calculated_at
+    )

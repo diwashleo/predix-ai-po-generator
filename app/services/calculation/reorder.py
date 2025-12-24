@@ -9,6 +9,7 @@ from typing import Dict, Optional
 from datetime import datetime
 from app.services.calculation.risk import RiskCalculator
 from app.services.ai.client import AIClient
+import math
 
 
 class ReorderEngine:
@@ -41,8 +42,9 @@ class ReorderEngine:
     async def calculate_reorder_quantity(
         self,
         coverage_days: int = 30,
-        lead_time_days: Optional[int] = None,
-        moq: Optional[int] = None
+        lead_time_days: int = 10,
+        moq: Optional[int] = None,
+        service_level: float = 0.95
     ) -> Dict:
         """
         Main calculation method - generates smart reorder suggestion.
@@ -79,11 +81,11 @@ class ReorderEngine:
         
         # Step 3: Calculate safety stock based on volatility
         print(f"🛡️  Step 3: Calculating safety stock...")
-        safety_result = self._calculate_safety_stock(base_sales, volatility)
+        safety_result = self._calculate_safety_stock(base_sales, volatility, lead_time_days=lead_time_days, service_level=service_level)
         safety_stock = safety_result['stock']
         safety_explanation = safety_result['explanation']
         
-        print(f"   Safety stock: {safety_stock:.0f} units")
+        print(f"   Safety stock: {safety_stock:.1f} units ({safety_result['days']:.1f} days)")
         
         # Step 4: Apply main formula
         print(f"🧮 Step 4: Applying reorder formula...")
@@ -180,37 +182,96 @@ class ReorderEngine:
     def _calculate_safety_stock(
         self,
         base_sales: float,
-        volatility: float
+        volatility: float,
+        lead_time_days: int = 10,
+        service_level: float = 0.95
     ) -> Dict:
         """
-        Calculate safety stock based on sales volatility.
+        Calculate safety stock using statistical approach.
+        
+        Safety stock accounts for demand variability during lead time.
+        Uses service level approach for statistically valid buffer.
         
         Args:
             base_sales: Average daily sales
-            volatility: Sales volatility (coefficient of variation)
+            volatility: Sales volatility (coefficient of variation = stdev/mean)
+            lead_time_days: Vendor lead time in days (default: 14)
+            service_level: Target service level (default: 0.95 = 95% confidence)
             
         Returns:
             Dict with safety stock units and explanation
         """
-        # Determine safety days based on volatility
-        if volatility < 0.3:
-            safety_days = 5
-            explanation = "Low sales volatility (stable demand pattern)"
-        elif volatility < 0.5:
-            safety_days = 7
-            explanation = "Moderate sales volatility"
-        else:
-            safety_days = 10
-            explanation = "High sales volatility (unpredictable demand)"
         
-        safety_stock = base_sales * safety_days
+        # Z-scores for common service levels
+        z_scores = {
+            0.85: 1.04,  # 85% - accept more stockout risk
+            0.90: 1.28,  # 90%
+            0.95: 1.65,  # 95% - recommended default
+            0.98: 2.05,  # 98%
+            0.99: 2.33   # 99% - very conservative
+        }
+        
+        z_score = z_scores.get(service_level, 1.65)  # Default to 95%
+        
+        # Calculate standard deviation from volatility
+        # volatility = stdev / mean, so stdev = volatility * mean
+        stdev_daily_sales = volatility * base_sales
+        
+        # Lead time demand variability
+        # Standard deviation compounds over time by sqrt(time)
+        lead_time_stdev = stdev_daily_sales * math.sqrt(lead_time_days)
+        
+        # Calculate safety stock
+        safety_stock_units = z_score * lead_time_stdev
+        
+        # Calculate equivalent days of coverage
+        safety_days = safety_stock_units / base_sales if base_sales > 0 else 0
+        
+        # Cap safety stock at reasonable bounds (3-21 days)
+        max_safety_days = 21
+        min_safety_days = 3
+        
+        if safety_days > max_safety_days:
+            safety_stock_units = base_sales * max_safety_days
+            safety_days = max_safety_days
+            capped = True
+        elif safety_days < min_safety_days:
+            safety_stock_units = base_sales * min_safety_days
+            safety_days = min_safety_days
+            capped = True
+        else:
+            capped = False
+        
+        # Generate explanation
+        confidence_pct = int(service_level * 100)
+        
+        if volatility < 0.3:
+            volatility_desc = "very stable"
+        elif volatility < 0.5:
+            volatility_desc = "moderately variable"
+        elif volatility < 0.7:
+            volatility_desc = "variable"
+        else:
+            volatility_desc = "highly unpredictable"
+        
+        explanation = (
+            f"Demand is {volatility_desc} (volatility: {volatility:.2f}). "
+            f"Safety stock provides {confidence_pct}% confidence of no stockout "
+            f"during {lead_time_days}-day lead time"
+        )
+        
+        if capped:
+            explanation += f" (capped at {safety_days:.0f} days for practicality)"
         
         return {
-            "stock": safety_stock,
+            "stock": round(safety_stock_units, 1),
             "explanation": explanation,
-            "days": safety_days
+            "days": round(safety_days, 1),
+            "volatility": volatility,
+            "service_level": service_level,
+            "lead_time_days": lead_time_days
         }
-    
+
     def _apply_constraints(
         self,
         calculated_qty: float,
