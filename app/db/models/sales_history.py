@@ -1,54 +1,64 @@
 """
 Sales History database model.
 Stores daily sales data for trend analysis.
-One record per product per day.
 """
 
-from sqlalchemy import (
-    Column, String, Integer, Date, Boolean,
-    ForeignKey, DateTime, UniqueConstraint
-)
+from sqlalchemy import Column, Integer, Date, Boolean, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
-from uuid import uuid4
-
+from datetime import datetime
+import uuid
 from app.db.session import Base
 
 
 class SalesHistory(Base):
+    """
+    Daily sales history model.
+    One record per product per day.
+    Used by RiskCalculator for trend analysis.
+    """
     __tablename__ = "sales_history"
-
-    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-
-    # Foreign keys — now match existing tables
+    
+    # Primary key
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    
+    # Foreign keys
     store_id = Column(
-        String,
+        UUID(as_uuid=True),
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )
     product_id = Column(
-        String,
+        UUID(as_uuid=True),
         ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )
-
-    date = Column(Date, nullable=False)
+    
+    # Sales data
+    date = Column(Date, nullable=False, index=True)
     quantity_sold = Column(Integer, default=0, nullable=False)
-    is_promotional = Column(Boolean, default=False)
-
-    created_at = Column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False
+    
+    # Flags
+    is_promotional = Column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="True if this was a spike day (promotion/sale)"
     )
-
-    # Relationship
+    
+    # Timestamp
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    
+    # Relationships
     product = relationship("Product", back_populates="sales_history")
-
-    # Ensure only one record per product per day
+    
+    # Constraints
     __table_args__ = (
-        UniqueConstraint("product_id", "date", name="uq_product_date"),
-        {"comment": "One sales record per product per day"},
+        UniqueConstraint('product_id', 'date', name='uix_product_date'),
+        {'comment': 'Daily sales history for products'}
     )
+    
+    def __repr__(self):
+        return f"<SalesHistory(product_id={self.product_id}, date={self.date}, qty={self.quantity_sold})>"

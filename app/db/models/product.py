@@ -1,38 +1,91 @@
-from sqlalchemy import Column, String, Integer, Float, DateTime, JSON, ForeignKey
-from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
-from uuid import uuid4
+"""
+Product database model.
+Represents a product from Shopify with risk analysis.
+"""
 
+from sqlalchemy import Column, String, Integer, Numeric, Boolean, DateTime, JSON, ForeignKey
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship
+from datetime import datetime
+import uuid
 from app.db.session import Base
 
 
 class Product(Base):
+    """
+    Product model with inventory risk analysis.
+    """
     __tablename__ = "products"
-
-    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    store_id = Column(String, ForeignKey("stores.id", ondelete="CASCADE"), nullable=False, index=True)
-
-    sku = Column(String, nullable=False, index=True)
+    
+    # Primary key
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    
+    # Foreign keys
+    store_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("stores.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+    
+    # Shopify identifiers
+    shopify_product_id = Column(String(100), nullable=False)
+    shopify_variant_id = Column(String(100), nullable=True)
+    
+    # Basic product info
+    sku = Column(String(255), nullable=True, index=True)
     title = Column(String, nullable=False)
-    vendor_id = Column(String, ForeignKey("vendors.id"), nullable=True, index=True)
-
+    vendor = Column(String(255), nullable=True, index=True)
+    
+    # Inventory
     current_stock = Column(Integer, default=0, nullable=False)
-
-    # Sales & AI-derived fields (computed and stored for performance)
-    daily_avg = Column(Float, nullable=True)                    # Weighted average daily sales
-    days_left = Column(Float, nullable=True)                    # Estimated days until stockout
-    risk_level = Column(String, nullable=True)                   # "High", "Medium", "Safe"
-    low_confidence = Column(Integer, default=0, nullable=False)  # Boolean as int (0/1)
-
-    # Full analytics (stored as JSON for flexibility)
-    sales_data = Column(JSON, nullable=True)  # Matches SalesData model
-    ai_classification = Column(JSON, nullable=True)  # Matches AIClassification model
-
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    last_calculated_at = Column(DateTime(timezone=True), nullable=True)  # When risk was last updated
-
+    
+    # Sales analytics (calculated from sales_history)
+    sales_data = Column(
+        JSON,
+        nullable=True,
+        comment="Sales analytics: {last_30_days: [], daily_avg, last_7_avg, volatility}"
+    )
+    
+    # AI classification (cached from AI service)
+    ai_classification = Column(
+        JSON,
+        nullable=True,
+        comment="AI classification: {category, seasonality, peak_months, confidence, reasoning}"
+    )
+    
+    # Risk analysis (calculated by RiskCalculator)
+    days_left = Column(Numeric(10, 2), nullable=True)
+    risk_level = Column(
+        String(20),
+        nullable=True,
+        index=True,
+        comment="High | Medium | Safe"
+    )
+    low_confidence = Column(Boolean, default=False, nullable=False)
+    
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+        nullable=False
+    )
+    last_calculated_at = Column(
+        DateTime,
+        nullable=True,
+        comment="Last time risk was calculated"
+    )
+    
     # Relationships
     store = relationship("Store", back_populates="products")
-    vendor = relationship("Vendor", back_populates="products")
+    sales_history = relationship(
+        "SalesHistory",
+        back_populates="product",
+        cascade="all, delete-orphan"
+    )
     drafts = relationship("Draft", back_populates="product", cascade="all, delete-orphan")
-    sales_history = relationship("SalesHistory", back_populates="product", cascade="all, delete-orphan", order_by="desc(SalesHistory.date)")
+    
+    def __repr__(self):
+        return f"<Product(id={self.id}, sku={self.sku}, title={self.title}, risk={self.risk_level})>"
