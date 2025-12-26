@@ -28,13 +28,29 @@ async def create_draft(
     Generate AI-powered reorder draft.
     
     This endpoint:
-    1. Fetches product data from database
-    2. Runs YOUR ReorderEngine to calculate smart quantity
-    3. Saves draft to database with complete reasoning
-    4. Returns draft with AI explanation
+    1. REFRESHES product inventory from Shopify (NEW!)
+    2. Fetches product data from database
+    3. Runs YOUR ReorderEngine to calculate smart quantity
+    4. Saves draft to database with complete reasoning
+    5. Returns draft with AI explanation
     """
     
     print(f"\n📦 Creating draft for product: {draft_data.product_id}")
+
+    # Refresh product before creating draft
+    from app.services.shopify.product_refresh import ProductRefresh
+    
+    try:
+        print(f"🔄 Refreshing product inventory from Shopify...")
+        refresher = ProductRefresh(db, str(draft_data.product_id))
+        refresh_result = await refresher.refresh()
+        
+        print(f"   ✓ Current stock: {refresh_result['new_stock']} units")
+        if refresh_result['stock_changed']:
+            print(f"   ⚠️  Stock changed since last sync: {refresh_result['old_stock']} → {refresh_result['new_stock']}")
+    except Exception as e:
+        print(f"   ⚠️  Refresh failed (using cached data): {e}")
+        # Continue with cached data if refresh fails
     
     # Step 1: Get product from database
     product = db.query(Product).filter(Product.id == draft_data.product_id).first()

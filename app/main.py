@@ -1,16 +1,50 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.api.v1 import products, drafts, chat, sync
 from contextlib import asynccontextmanager
-from app.api.v1 import products, drafts, chat, sync, auth
+from app.api.v1 import products, drafts, chat, sync, auth, shopify_test
+from app.services.scheduler.sync_scheduler import scheduler 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # -----------------------------
+    # Startup: Runs when the app starts
+    # -----------------------------
+    print("🚀 Predix API starting up...")
+    print(f"📝 Environment: {settings.ENVIRONMENT}")
+    print(f"🤖 AI Model: {settings.GROQ_MODEL}")
+
+    # Future additions can go here:
+    # - Start background scheduler (e.g., APScheduler)
+    # - Warm up AI models
+    # - Connect to external services
+    # - Load caches, etc.
+
+    # Start background scheduler
+    scheduler.start()
+
+    yield  # ← App runs normally from here
+
+    # -----------------------------
+    # Shutdown: Runs when the app stops
+    # -----------------------------
+    print("👋 Predix API shutting down...")
+
+    # Stop background scheduler
+    scheduler.stop()
+
+    # Future cleanup can go here:
+    # - Stop background tasks
+    # - Close connections
+    # - Save state if needed
 
 app = FastAPI(
     title="Predix API",
     description="AI-powered PO Generator for Shopify Brands",
     version="1.0.0",
     docs_url="/docs",  # Swagger UI at /docs
-    redoc_url="/redoc"  # ReDoc at /redoc
+    redoc_url="/redoc",
+    lifespan=lifespan
 )
 
 # CORS for frontend
@@ -32,6 +66,7 @@ app.include_router(drafts.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(shopify_test.router, prefix="/api/v1")
 
 @app.get("/")
 async def root():
@@ -55,33 +90,6 @@ async def health_check():
         "environment": settings.ENVIRONMENT,
         "ai_provider": settings.AI_PROVIDER
     }
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # -----------------------------
-    # Startup: Runs when the app starts
-    # -----------------------------
-    print("🚀 Predix API starting up...")
-    print(f"📝 Environment: {settings.ENVIRONMENT}")
-    print(f"🤖 AI Model: {settings.GROQ_MODEL}")
-
-    # Future additions can go here:
-    # - Start background scheduler (e.g., APScheduler)
-    # - Warm up AI models
-    # - Connect to external services
-    # - Load caches, etc.
-
-    yield  # ← App runs normally from here
-
-    # -----------------------------
-    # Shutdown: Runs when the app stops
-    # -----------------------------
-    print("👋 Predix API shutting down...")
-
-    # Future cleanup can go here:
-    # - Stop background tasks
-    # - Close connections
-    # - Save state if needed
 
 # Run with: uvicorn app.main:app --reload
 if __name__ == "__main__":
