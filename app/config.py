@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
@@ -46,7 +46,11 @@ class Settings(BaseSettings):
     DEFAULT_SAFETY_MULTIPLIER_LOW: float = 1.0
     DEFAULT_SAFETY_MULTIPLIER_HIGH: float = 1.5
 
-    model_config = ConfigDict(env_file=".env", case_sensitive=True, extra="ignore")
+    model_config: ConfigDict = ConfigDict(
+        env_file=".env",
+        case_sensitive=True,
+        extra="ignore",
+    )
 
 
 settings = Settings()
