@@ -38,11 +38,6 @@ class Vendor(Base):
         nullable=True,
         comment="Days from order to delivery (learned from drafts)"
     )
-    moq = Column(
-        Integer,
-        nullable=True,
-        comment="Minimum Order Quantity (learned from drafts)"
-    )
     
     # Tracking
     last_order_date = Column(Date, nullable=True)

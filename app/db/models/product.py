@@ -39,7 +39,14 @@ class Product(Base):
     
     # Inventory
     current_stock = Column(Integer, default=0, nullable=False)
-    
+
+    # Minimum Order Quantity (learned from drafts)
+    moq = Column(
+        Integer,
+        nullable=True,
+        comment="Minimum Order Quantity for this specific product (learned from user)"
+    )
+        
     # Sales analytics (calculated from sales_history)
     sales_data = Column(
         JSON,

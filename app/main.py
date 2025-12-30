@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from contextlib import asynccontextmanager
-from app.api.v1 import products, drafts, chat, sync, auth, shopify_test
+from app.api.v1 import products, drafts, chat, sync, auth, shopify_test, vendors
 from app.services.scheduler.sync_scheduler import scheduler 
 
 @asynccontextmanager
@@ -67,6 +67,8 @@ app.include_router(chat.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(shopify_test.router, prefix="/api/v1")
+app.include_router(vendors.router, prefix="/api/v1")
+
 
 @app.get("/")
 async def root():

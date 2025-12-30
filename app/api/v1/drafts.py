@@ -110,25 +110,29 @@ async def create_draft(
     
     print(f"   ✓ Suggested quantity: {result['suggested_qty']} units")
     
-    # Step 5: Get or create vendor
+    # Step 5: Get vendor and learned defaults
+    from app.services.vendor.vendor_service import VendorService
+
+    vendor_service = VendorService(db)
     vendor = None
+    learned_defaults = {"lead_time_days": None, "moq": None, "has_learned_data": False}
+
     if product.vendor:
-        vendor = db.query(Vendor).filter(
-            Vendor.store_id == product.store_id,
-            Vendor.name == product.vendor
-        ).first()
+        # Get or create vendor
+        vendor = vendor_service.get_or_create_vendor(
+            store_id=str(product.store_id),
+            vendor_name=product.vendor
+        )
         
-        if not vendor:
-            # Create new vendor
-            vendor = Vendor(
-                store_id=product.store_id,
-                name=product.vendor
-            )
-            db.add(vendor)
-            db.flush()
-            print(f"   ✓ Created new vendor: {vendor.name}")
-        else:
-            print(f"   ✓ Using existing vendor: {vendor.name}")
+        # Get learned defaults (vendor lead time + product MOQ)
+        learned_defaults = vendor_service.get_draft_defaults(str(product.id))
+        
+        if learned_defaults['has_learned_data']:
+            print(f"   📚 Pre-filling with learned data:")
+            if learned_defaults['lead_time_days']:
+                print(f"      Vendor lead time: {learned_defaults['lead_time_days']} days")
+            if learned_defaults['moq']:
+                print(f"      Product MOQ: {learned_defaults['moq']} units")
     
     # Step 6: Create draft in database
     new_draft = Draft(
@@ -138,7 +142,9 @@ async def create_draft(
         suggested_qty=result['suggested_qty'],
         coverage_days=draft_data.coverage_days or 30,
         ai_reasoning=result['reasoning'],
-        status='draft'
+        status='draft',
+        lead_time_days=learned_defaults['lead_time_days'],
+        moq=learned_defaults['moq']
     )
     
     db.add(new_draft)
@@ -212,19 +218,31 @@ async def update_draft(
     
     draft.updated_at = datetime.utcnow()
     
-    # Update vendor info if lead_time or MOQ provided (vendor learning)
-    if (updates.lead_time_days or updates.moq) and draft.vendor_id:
-        vendor = db.query(Vendor).filter(Vendor.id == draft.vendor_id).first()
+    # Learn vendor lead time (VENDOR level)
+    if updates.lead_time_days is not None and draft.vendor_id:
+        from app.services.vendor.vendor_service import VendorService
         
-        if vendor:
-            if updates.lead_time_days:
-                vendor.lead_time_days = updates.lead_time_days
-            if updates.moq:
-                vendor.moq = updates.moq
-            vendor.learned_from_drafts = True
-            vendor.updated_at = datetime.utcnow()
-            
-            print(f"✓ Updated vendor '{vendor.name}' with learned info")
+        vendor_service = VendorService(db)
+        learned = vendor_service.learn_lead_time(
+            vendor_id=str(draft.vendor_id),
+            lead_time_days=updates.lead_time_days
+        )
+        
+        if 'error' not in learned:
+            print(f"✅ Vendor: {learned['message']}")
+
+    # Learn product MOQ (PRODUCT level)
+    if updates.moq is not None:
+        from app.services.vendor.vendor_service import VendorService
+        
+        vendor_service = VendorService(db)
+        learned = vendor_service.learn_product_moq(
+            product_id=str(draft.product_id),
+            moq=updates.moq
+        )
+        
+        if 'error' not in learned:
+            print(f"✅ Product: {learned['message']}")
     
     db.commit()
     db.refresh(draft)
