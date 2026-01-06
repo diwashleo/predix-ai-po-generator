@@ -1,9 +1,9 @@
 """
 Vendor database model.
-Represents a supplier/vendor with learned delivery info.
+Represents a supplier/vendor with learned delivery info and contact details.
 """
 
-from sqlalchemy import Column, String, Integer, Date, Boolean, DateTime, ForeignKey
+from sqlalchemy import Column, String, Integer, Date, Boolean, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -14,7 +14,7 @@ from app.db.session import Base
 class Vendor(Base):
     """
     Vendor/supplier model.
-    Learns lead time and MOQ from user's draft edits.
+    Stores both operational data (lead time) and contact information.
     """
     __tablename__ = "vendors"
     
@@ -29,23 +29,39 @@ class Vendor(Base):
         index=True
     )
     
-    # Vendor info
+    # Vendor basic info
     name = Column(String(255), nullable=False)
     
-    # Learned information (from drafts)
+    # ===== Learned operational data (from drafts) =====
     lead_time_days = Column(
         Integer,
         nullable=True,
         comment="Days from order to delivery (learned from drafts)"
     )
     
-    # Tracking
+    # ===== Contact information =====
+    email = Column(String(255), nullable=True, comment="Vendor email for PO")
+    phone = Column(String(50), nullable=True)
+    contact_person = Column(String(255), nullable=True, comment="Contact person name")
+    
+    # Address
+    address_line1 = Column(String(255), nullable=True)
+    address_line2 = Column(String(255), nullable=True)
+    city = Column(String(100), nullable=True)
+    state = Column(String(100), nullable=True)
+    postal_code = Column(String(20), nullable=True)
+    country = Column(String(100), nullable=True)
+    
+    # Additional info
+    notes = Column(Text, nullable=True, comment="Internal notes about vendor")
+    
+    # ===== Tracking =====
     last_order_date = Column(Date, nullable=True)
     learned_from_drafts = Column(
         Boolean,
         default=False,
         nullable=False,
-        comment="True if lead_time/moq was learned from user input"
+        comment="True if lead_time was learned from user input"
     )
     
     # Timestamps
@@ -59,7 +75,24 @@ class Vendor(Base):
     
     # Relationships
     store = relationship("Store", back_populates="vendors")
-    drafts = relationship("Draft", back_populates="vendor")
+    vendor_drafts = relationship("VendorDraft", back_populates="vendor", cascade="all, delete-orphan")
+    purchase_orders = relationship("PurchaseOrder", back_populates="vendor")
     
     def __repr__(self):
         return f"<Vendor(id={self.id}, name={self.name}, lead_time={self.lead_time_days})>"
+    
+    @property
+    def has_contact_info(self) -> bool:
+        """Check if vendor has contact information saved."""
+        return bool(self.email or self.phone)
+    
+    @property
+    def full_address(self) -> str:
+        """Get formatted full address."""
+        parts = [
+            self.address_line1,
+            self.address_line2,
+            f"{self.city}, {self.state} {self.postal_code}" if self.city else None,
+            self.country
+        ]
+        return "\n".join(filter(None, parts))

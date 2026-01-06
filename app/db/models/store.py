@@ -56,7 +56,8 @@ class Store(Base):
     # Relationships
     products = relationship("Product", back_populates="store", cascade="all, delete-orphan")
     vendors = relationship("Vendor", back_populates="store", cascade="all, delete-orphan")
-    drafts = relationship("Draft", back_populates="store", cascade="all, delete-orphan")
+    vendor_drafts = relationship("VendorDraft", back_populates="store", cascade="all, delete-orphan")
+    purchase_orders = relationship("PurchaseOrder", back_populates="store", cascade="all, delete-orphan")
     
     def __repr__(self):
         return f"<Store(id={self.id}, url={self.shopify_store_url}, status={self.subscription_status})>"

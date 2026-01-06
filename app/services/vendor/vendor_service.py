@@ -187,12 +187,30 @@ class VendorService:
         if not vendor:
             return None
         
+        # Count products
+        from app.db.models.product import Product
+        product_count = self.db.query(Product).filter(
+            Product.vendor_id == vendor_id
+        ).count()
+        
         return {
             "vendor_id": str(vendor.id),
             "vendor_name": vendor.name,
+            
+            # Operational
             "lead_time_days": vendor.lead_time_days,
-            "has_learned_lead_time": vendor.lead_time_days is not None,
-            "last_order_date": vendor.last_order_date.isoformat() if vendor.last_order_date else None
+            "has_learned_lead_time": vendor.learned_from_drafts,
+            "last_order_date": vendor.last_order_date.isoformat() if vendor.last_order_date else None,
+            
+            # Contact
+            "email": vendor.email,
+            "phone": vendor.phone,
+            "contact_person": vendor.contact_person,
+            "full_address": vendor.full_address,
+            "has_contact_info": vendor.has_contact_info,
+            
+            # Stats
+            "product_count": product_count
         }
     
     def get_product_moq(self, product_id: str) -> Optional[int]:
@@ -393,3 +411,18 @@ class VendorService:
             "reorder_point_days": reorder_point,
             "days_left": days_left
         }
+
+    def update_contact_info(self, vendor_id: str, contact_data: dict) -> bool:
+        """Update vendor contact information."""
+        vendor = self.db.query(Vendor).filter(Vendor.id == vendor_id).first()
+        
+        if not vendor:
+            return False
+        
+        # Update only provided fields
+        for key, value in contact_data.items():
+            if value is not None:
+                setattr(vendor, key, value)
+        
+        vendor.updated_at = datetime.utcnow()
+        return True

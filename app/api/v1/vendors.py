@@ -1,6 +1,6 @@
 """
 Vendor API endpoints.
-Manage vendors and view learned information.
+Manage vendors, contact info, and learned operational data.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,24 +8,49 @@ from sqlalchemy.orm import Session
 from typing import Optional
 from app.db.session import get_db
 from app.services.vendor.vendor_service import VendorService
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 
 router = APIRouter(prefix="/vendors", tags=["vendors"])
 
 
 class VendorUpdate(BaseModel):
-    """Request body for updating vendor lead time."""
-    lead_time_days: int = Field(..., ge=1, le=365, description="Vendor lead time in days")
+    """Update vendor operational data."""
+    lead_time_days: Optional[int] = Field(None, ge=1, le=365)
+
+
+class VendorContactUpdate(BaseModel):
+    """Update vendor contact information."""
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = Field(None, max_length=50)
+    contact_person: Optional[str] = Field(None, max_length=255)
+    address_line1: Optional[str] = Field(None, max_length=255)
+    address_line2: Optional[str] = Field(None, max_length=255)
+    city: Optional[str] = Field(None, max_length=100)
+    state: Optional[str] = Field(None, max_length=100)
+    postal_code: Optional[str] = Field(None, max_length=20)
+    country: Optional[str] = Field(None, max_length=100)
+    notes: Optional[str] = None
 
 
 class VendorResponse(BaseModel):
-    """Vendor information response."""
+    """Complete vendor information."""
     vendor_id: str
     vendor_name: str
+    
+    # Operational data
     lead_time_days: Optional[int]
     has_learned_lead_time: bool
-    product_count: int
     last_order_date: Optional[str]
+    
+    # Contact info
+    email: Optional[str]
+    phone: Optional[str]
+    contact_person: Optional[str]
+    full_address: Optional[str]
+    has_contact_info: bool
+    
+    # Stats
+    product_count: int
 
 
 @router.get("", response_model=list[VendorResponse])
@@ -33,89 +58,71 @@ async def list_vendors(
     store_id: str = Query(..., description="Store UUID"),
     db: Session = Depends(get_db)
 ):
-    """
-    Get all vendors for a store.
-    
-    Shows which vendors have learned data (lead time).
-    
-    Query Params:
-        store_id: Store UUID
-        
-    Returns:
-        List of vendors with learned information
-    """
+    """Get all vendors for a store with complete information."""
     vendor_service = VendorService(db)
     vendors = vendor_service.get_all_vendors(store_id)
-    
     return vendors
 
 
-@router.get("/{vendor_id}")
+@router.get("/{vendor_id}", response_model=VendorResponse)
 async def get_vendor(
     vendor_id: str,
     db: Session = Depends(get_db)
 ):
-    """
-    Get detailed vendor information.
-    
-    Path Params:
-        vendor_id: Vendor UUID
-        
-    Returns:
-        Vendor details with learned data
-    """
+    """Get detailed vendor information (operational + contact)."""
     vendor_service = VendorService(db)
     vendor_info = vendor_service.get_vendor_info(vendor_id)
     
     if not vendor_info:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Vendor {vendor_id} not found"
-        )
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
     
     return vendor_info
 
 
-@router.put("/{vendor_id}")
-async def update_vendor(
+@router.put("/{vendor_id}/operational")
+async def update_vendor_operational(
     vendor_id: str,
     updates: VendorUpdate,
     db: Session = Depends(get_db)
 ):
+    """Update vendor operational data (lead time)."""
+    vendor_service = VendorService(db)
+    
+    if updates.lead_time_days is not None:
+        result = vendor_service.learn_lead_time(
+            vendor_id=vendor_id,
+            lead_time_days=updates.lead_time_days
+        )
+        
+        if 'error' in result:
+            raise HTTPException(status_code=404, detail=result['error'])
+    
+    db.commit()
+    return {"success": True, "message": "Vendor operational data updated"}
+
+
+@router.put("/{vendor_id}/contact")
+async def update_vendor_contact(
+    vendor_id: str,
+    contact: VendorContactUpdate,
+    db: Session = Depends(get_db)
+):
     """
-    Manually update vendor lead time.
-    
-    Use this to set/update lead time for a vendor.
-    
-    Path Params:
-        vendor_id: Vendor UUID
-        
-    Body:
-        lead_time_days: Lead time in days
-        
-    Returns:
-        Updated vendor info
+    Update vendor contact information.
+    Used when sending first PO via email.
     """
     vendor_service = VendorService(db)
     
-    learned = vendor_service.learn_lead_time(
+    updated = vendor_service.update_contact_info(
         vendor_id=vendor_id,
-        lead_time_days=updates.lead_time_days
+        contact_data=contact.dict(exclude_unset=True)
     )
     
-    if 'error' in learned:
-        raise HTTPException(
-            status_code=404,
-            detail=learned['error']
-        )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
     
     db.commit()
-    
-    return {
-        "success": True,
-        "message": learned['message'],
-        "vendor": learned
-    }
+    return {"success": True, "message": "Vendor contact info updated"}
 
 
 @router.get("/{vendor_id}/products")
@@ -123,104 +130,8 @@ async def get_vendor_products(
     vendor_id: str,
     db: Session = Depends(get_db)
 ):
-    """
-    Get all products from a specific vendor with their MOQs.
-    
-    Shows which products have learned MOQ data.
-    
-    Path Params:
-        vendor_id: Vendor UUID
-        
-    Returns:
-        List of products with MOQ information
-    """
+    """Get all products from a specific vendor."""
     vendor_service = VendorService(db)
     products = vendor_service.get_vendor_products(vendor_id)
     
-    return {
-        "products": products,
-        "total": len(products)
-    }
-
-
-@router.get("/{vendor_id}/reorder-timing")
-async def get_reorder_timing(
-    vendor_id: str,
-    days_left: float = Query(..., description="Days until stockout"),
-    db: Session = Depends(get_db)
-):
-    """
-    Get reorder timing recommendation based on vendor lead time.
-    
-    Tells you when to place order based on:
-    - Vendor lead time
-    - Days until stockout
-    - Safety buffer
-    
-    Path Params:
-        vendor_id: Vendor UUID
-        
-    Query Params:
-        days_left: Days until product stocks out
-        
-    Returns:
-        Recommendation on when to order
-    """
-    vendor_service = VendorService(db)
-    
-    recommendation = vendor_service.suggest_reorder_timing(
-        vendor_id=vendor_id,
-        days_left=days_left
-    )
-    
-    return recommendation
-
-
-@router.get("/by-product/{product_id}")
-async def get_vendor_by_product(
-    product_id: str,
-    db: Session = Depends(get_db)
-):
-    """
-    Get vendor information for a specific product.
-    
-    Useful when creating drafts - check if vendor has learned data.
-    
-    Path Params:
-        product_id: Product UUID
-        
-    Returns:
-        Vendor info or 404 if product has no vendor
-    """
-    vendor_service = VendorService(db)
-    
-    # Get product
-    from app.db.models.product import Product
-    product = db.query(Product).filter(Product.id == product_id).first()
-    
-    if not product or not product.vendor:
-        raise HTTPException(
-            status_code=404,
-            detail="Product has no vendor"
-        )
-    
-    # Get vendor
-    from app.db.models.vendor import Vendor
-    vendor = db.query(Vendor).filter(
-        Vendor.store_id == product.store_id,
-        Vendor.name == product.vendor
-    ).first()
-    
-    if not vendor:
-        raise HTTPException(
-            status_code=404,
-            detail="Vendor not found"
-        )
-    
-    vendor_info = vendor_service.get_vendor_info(str(vendor.id))
-    
-    # Add product MOQ
-    vendor_info['product_moq'] = product.moq
-    vendor_info['has_learned_moq'] = product.moq is not None
-    
-    return vendor_info
+    return {"products": products, "total": len(products)}

@@ -52,8 +52,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000", # Frontend URL
-        "http://localhost:3001", # Alternative port
-        # Dev 3 will add production URLs later
+        "http://localhost:3001",
+        "http://localhost:5173" # Vite dev server
     ],  
     allow_credentials=True,
     allow_methods=["*"],
