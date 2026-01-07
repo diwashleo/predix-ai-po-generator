@@ -3,7 +3,7 @@ Purchase Order database model.
 Created from vendor drafts when user clicks "Create PO".
 """
 
-from sqlalchemy import Column, String, Integer, Numeric, DateTime, Text, ForeignKey
+from sqlalchemy import Column, String, Integer, Numeric, DateTime, Text, ForeignKey, Boolean
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from datetime import datetime
