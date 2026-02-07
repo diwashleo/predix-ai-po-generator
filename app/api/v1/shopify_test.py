@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models.store import Store
 from app.services.shopify.client import ShopifyClient
+from app.services.encryption import encryption_service
 
 router = APIRouter(prefix="/test/shopify", tags=["shopify-test"])
 
@@ -36,10 +37,19 @@ async def test_get_shop_info(
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Create client
     client = ShopifyClient(
         shop_domain=store.shopify_store_url,
-        access_token=store.shopify_access_token
+        access_token=decrypted_token
     )
     
     # Fetch shop info
@@ -76,10 +86,21 @@ async def test_get_products(
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # ==========================================
+    # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+    # ==========================================
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Create client
     client = ShopifyClient(
         shop_domain=store.shopify_store_url,
-        access_token=store.shopify_access_token
+        access_token=decrypted_token
     )
     
     # Fetch products
@@ -129,10 +150,21 @@ async def test_get_orders(
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # ==========================================
+    # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+    # ==========================================
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Create client
     client = ShopifyClient(
         shop_domain=store.shopify_store_url,
-        access_token=store.shopify_access_token
+        access_token=decrypted_token
     )
     
     # Fetch orders
@@ -187,10 +219,21 @@ async def test_extract_sales_data(
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # ==========================================
+    # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+    # ==========================================
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Create client
     client = ShopifyClient(
         shop_domain=store.shopify_store_url,
-        access_token=store.shopify_access_token
+        access_token=decrypted_token
     )
     
     # Fetch orders
@@ -238,10 +281,21 @@ async def test_get_locations(
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # ==========================================
+    # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+    # ==========================================
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Create client
     client = ShopifyClient(
         shop_domain=store.shopify_store_url,
-        access_token=store.shopify_access_token
+        access_token=decrypted_token
     )
     
     # Fetch locations

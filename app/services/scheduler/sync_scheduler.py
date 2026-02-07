@@ -62,6 +62,12 @@ class SyncScheduler:
         # Create database session
         db = SessionLocal()
         
+        # ADD THESE TRACKING VARIABLES
+        success_count = 0
+        failed_stores = []
+        total_products = 0
+        total_duration = 0.0
+
         try:
             # Get all active stores
             stores = db.query(Store).filter(
@@ -86,18 +92,41 @@ class SyncScheduler:
                         access_token=store.shopify_access_token
                     )
                     
-                    result = await sync_service.sync_all(use_mock_sales=True)
-                    
+                    result = await sync_service.sync_all()
+
+                    # TRACK SUCCESS
+                    success_count += 1
+                    total_products += result.get('products_synced', 0)
+                    total_duration += result.get('duration_seconds', 0)
+
                     print(f"✅ {store.shopify_store_url} synced successfully")
                     print(f"   Products: {result['products_synced']}")
                     print(f"   Duration: {result['duration_seconds']:.1f}s\n")
                     
                 except Exception as e:
+                    # TRACK FAILURE
+                    failed_stores.append({
+                        'url': store.shopify_store_url,
+                        'error': str(e)
+                    })
                     print(f"❌ Failed to sync {store.shopify_store_url}: {e}\n")
                     continue
             
+            # PRINT SUMMARY
             print(f"{'='*70}")
             print(f"✅ SCHEDULED SYNC COMPLETED")
+            print(f"{'='*70}")
+            print(f"📊 Summary:")
+            print(f"   Success: {success_count}/{len(stores)} stores")
+            print(f"   Total products: {total_products}")
+            print(f"   Total duration: {total_duration:.1f}s")
+            
+            if failed_stores:
+                print(f"\n❌ Failed Stores ({len(failed_stores)}):")
+                for failure in failed_stores:
+                    print(f"   - {failure['url']}")
+                    print(f"     Error: {failure['error']}")
+            
             print(f"{'='*70}\n")
             
         except Exception as e:

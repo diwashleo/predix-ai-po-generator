@@ -6,21 +6,29 @@ Handles Shopify store connection flow.
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
+import secrets
+import httpx
+
 from app.db.session import get_db
 from app.db.models.store import Store
 from app.services.shopify.auth import ShopifyAuth
-from app.config import settings
-import secrets
+from app.services.encryption import encryption_service  # ← ADD THIS LINE
+from app.services.rate_limiter import limiter
+from app.config import settings  # ← KEEP ONLY ONE
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.get("/shopify/install")
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def shopify_install(
+    request: Request,  # required by limiter
     shop: str = Query(..., description="Shopify store domain (e.g., mystore.myshopify.com)")
 ):
     """
     Step 1: Generate Shopify OAuth URL and redirect user.
+
+    Rate limit: 5 requests per minute (prevent abuse)
     
     Flow:
     1. User enters their shop domain (e.g., "mystore.myshopify.com")
@@ -78,6 +86,7 @@ async def shopify_install(
 
 
 @router.get("/shopify/callback")
+@limiter.limit(settings.RATE_LIMIT_AUTH)
 async def shopify_callback(
     request: Request,
     shop: str = Query(..., description="Shop domain"),
@@ -141,6 +150,18 @@ async def shopify_callback(
             code=code
         )
         
+        # SECURITY FIX: ENCRYPT TOKEN BEFORE SAVING
+        print(f"🔐 Encrypting access token...")
+        try:
+            encrypted_token = encryption_service.encrypt(access_token)
+            print(f"✅ Token encrypted successfully")
+        except Exception as e:
+            print(f"❌ Token encryption failed: {e}")
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to secure access token"
+            )
+
         # Step 4: Check if store already exists
         existing_store = db.query(Store).filter(
             Store.shopify_store_url == shop_domain
@@ -149,7 +170,7 @@ async def shopify_callback(
         if existing_store:
             print(f"♻️  Store already exists, updating token...")
             # Update existing store
-            existing_store.shopify_access_token = access_token  # TODO: Encrypt this!
+            existing_store.shopify_access_token = encrypted_token
             existing_store.subscription_status = "trial"
             db.commit()
             store_id = str(existing_store.id)
@@ -158,7 +179,7 @@ async def shopify_callback(
             # Create new store
             new_store = Store(
                 shopify_store_url=shop_domain,
-                shopify_access_token=access_token,  # TODO: Encrypt this!
+                shopify_access_token=encrypted_token,
                 subscription_status="trial"
             )
             db.add(new_store)
@@ -218,15 +239,25 @@ async def test_shopify_connection(
             detail=f"Store {store_id} not found"
         )
     
+    # DECRYPT TOKEN BEFORE USE
+    try:
+        decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+        print(f"🔓 Token decrypted successfully")
+    except Exception as e:
+        print(f"❌ Failed to decrypt token: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to decrypt access token: {str(e)}"
+        )
+
     # Try making a simple API call
-    import httpx
     
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 f"https://{store.shopify_store_url}/admin/api/2024-01/shop.json",
                 headers={
-                    "X-Shopify-Access-Token": store.shopify_access_token,
+                    "X-Shopify-Access-Token": decrypted_token,
                     "Content-Type": "application/json"
                 },
                 timeout=10.0
@@ -262,3 +293,44 @@ async def test_shopify_connection(
             status_code=503,
             detail=f"Failed to connect to Shopify: {str(e)}"
         )
+
+@router.get("/debug/check-token/{store_id}")
+async def debug_check_token(
+    store_id: str,
+    db: Session = Depends(get_db)
+):
+    """Debug endpoint to check if token is properly encrypted."""
+    
+    store = db.query(Store).filter(Store.id == store_id).first()
+    
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    token = store.shopify_access_token
+    
+    try:
+        # Try to decrypt
+        decrypted = encryption_service.decrypt(token)
+        
+        # Check if it looks like a Shopify token
+        is_shopify_token = decrypted.startswith("shpat_") or decrypted.startswith("shpca_")
+        
+        return {
+            "store_url": store.shopify_store_url,
+            "token_length_encrypted": len(token),
+            "token_starts_with": token[:20] + "...",
+            "decryption_successful": True,
+            "decrypted_length": len(decrypted),
+            "decrypted_starts_with": decrypted[:10] + "..." if len(decrypted) > 10 else decrypted,
+            "looks_like_shopify_token": is_shopify_token,
+            "token_format": "Valid" if is_shopify_token else "Invalid - doesn't start with shpat_ or shpca_"
+        }
+    except Exception as e:
+        return {
+            "store_url": store.shopify_store_url,
+            "token_length": len(token),
+            "token_starts_with": token[:20] + "...",
+            "decryption_successful": False,
+            "error": str(e),
+            "diagnosis": "Token is not encrypted or encryption key has changed"
+        }

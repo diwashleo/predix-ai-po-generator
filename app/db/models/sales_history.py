@@ -3,7 +3,7 @@ Sales History database model.
 Stores daily sales data for trend analysis.
 """
 
-from sqlalchemy import Column, Integer, Date, Boolean, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, Integer, Date, Boolean, DateTime, ForeignKey, UniqueConstraint, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -57,6 +57,7 @@ class SalesHistory(Base):
     # Constraints
     __table_args__ = (
         UniqueConstraint('product_id', 'date', name='uix_product_date'),
+        Index('ix_sales_history_date', 'date'),
         {'comment': 'Daily sales history for products'}
     )
     

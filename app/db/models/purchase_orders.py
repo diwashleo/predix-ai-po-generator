@@ -42,6 +42,12 @@ class PurchaseOrder(Base):
         ForeignKey("vendors.id", ondelete="SET NULL"),
         nullable=True
     )
+    vendor_draft_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("vendor_drafts.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Original vendor draft that created this PO"
+    )
     
     # PO summary
     total_items = Column(Integer, nullable=False)
@@ -80,7 +86,6 @@ class PurchaseOrder(Base):
     store = relationship("Store", back_populates="purchase_orders")
     vendor = relationship("Vendor", back_populates="purchase_orders")
     items = relationship("PurchaseOrderItem", back_populates="purchase_order", cascade="all, delete-orphan")
-    vendor_draft = relationship("VendorDraft", back_populates="purchase_order", foreign_keys="VendorDraft.converted_to_po_id")
     
     def __repr__(self):
         return f"<PurchaseOrder(po_number={self.po_number}, vendor={self.vendor_name}, status={self.status})>"

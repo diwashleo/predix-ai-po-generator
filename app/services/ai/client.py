@@ -123,14 +123,13 @@ Return ONLY valid JSON, no markdown, no explanation:"""
         try:
             response = await self.chat_completion(
                 prompt=prompt,
-                temperature=0.3,  # Low temperature for consistent classification
+                temperature=0.3,
                 max_tokens=500
             )
             
             # Clean response (remove markdown if present)
             response_clean = response.strip()
             if response_clean.startswith("```"):
-                # Remove markdown code fences
                 lines = response_clean.split("\n")
                 response_clean = "\n".join(lines[1:-1])
                 if response_clean.startswith("json"):
@@ -150,7 +149,6 @@ Return ONLY valid JSON, no markdown, no explanation:"""
         except json.JSONDecodeError as e:
             print(f"❌ Failed to parse AI response as JSON: {response}")
             print(f"   Error: {e}")
-            # Return fallback classification
             return {
                 "category": "Other",
                 "subcategory": "Unknown",
@@ -200,7 +198,6 @@ Return ONLY valid JSON, no markdown, no explanation:"""
         
         # Adjust peak months for Southern hemisphere
         if hemisphere == "Southern":
-            # Flip by 6 months (with wrap-around)
             peak_months = [(m + 6 - 1) % 12 + 1 for m in peak_months]
         
         # Check if current month is peak
@@ -224,6 +221,113 @@ Return ONLY valid JSON, no markdown, no explanation:"""
             "explanation": f"Off-season for this product ({hemisphere} hemisphere)"
         }
     
+    async def explain_inventory_reasoning(
+        self,
+        user_question: str,
+        product_data: Dict = {},
+        draft_reasoning: Dict = {},
+        vendor_draft_data: Dict = {}
+    ) -> str:
+        """
+        Generate natural language explanation for inventory/draft questions.
+        
+        This method combines product context, draft reasoning, and vendor info
+        to answer user questions about inventory risk and reorder quantities.
+        
+        Args:
+            user_question: User's question
+            product_data: Product information (stock, risk, sales)
+            draft_reasoning: AI reasoning from reorder calculation
+            vendor_draft_data: Vendor draft summary
+            
+        Returns:
+            Natural language explanation
+        """
+        # Build context for AI
+        context_parts = []
+        
+        if product_data:
+            context_parts.append(f"Product: {product_data.get('title', 'Unknown')}")
+            context_parts.append(f"Current stock: {product_data.get('current_stock', 0)} units")
+            
+            daily_sales = product_data.get('daily_sales') or product_data.get('daily_avg', 0)
+            context_parts.append(f"Daily sales: {daily_sales:.1f} units/day")
+            context_parts.append(f"Risk level: {product_data.get('risk_level', 'Unknown')}")
+            
+            if product_data.get('days_left'):
+                context_parts.append(f"Days until stockout: {product_data.get('days_left'):.1f} days")
+        
+        if draft_reasoning:
+            context_parts.append("\nDraft Calculation:")
+            context_parts.append(f"- Base sales: {draft_reasoning.get('base_sales', 0):.1f}/day")
+            context_parts.append(f"- Trend factor: {draft_reasoning.get('trend_factor', 1.0):.2f}x ({draft_reasoning.get('trend_explanation', 'No trend data')})")
+            context_parts.append(f"- Seasonal factor: {draft_reasoning.get('seasonal_factor', 1.0):.2f}x ({draft_reasoning.get('seasonal_explanation', 'No seasonal data')})")
+            context_parts.append(f"- Safety stock: {draft_reasoning.get('safety_stock', 0):.0f} units ({draft_reasoning.get('safety_explanation', 'No safety data')})")
+            context_parts.append(f"- Coverage days: {draft_reasoning.get('coverage_days', 30)}")
+            
+            final_qty = draft_reasoning.get('final_quantity') or draft_reasoning.get('suggested_qty', 0)
+            context_parts.append(f"- Suggested quantity: {final_qty} units")
+            
+            if draft_reasoning.get('calculation_breakdown'):
+                context_parts.append(f"- Formula: {draft_reasoning.get('calculation_breakdown')}")
+        
+        if vendor_draft_data:
+            context_parts.append(f"\nVendor: {vendor_draft_data.get('vendor_name', 'Unknown')}")
+            context_parts.append(f"Total products in draft: {vendor_draft_data.get('total_products', 0)}")
+            context_parts.append(f"Total quantity: {vendor_draft_data.get('total_quantity', 0)}")
+            
+            if vendor_draft_data.get('estimated_cost'):
+                context_parts.append(f"Estimated cost: ${vendor_draft_data.get('estimated_cost', 0):.2f}")
+            
+            if vendor_draft_data.get('lead_time_days'):
+                context_parts.append(f"Lead time: {vendor_draft_data.get('lead_time_days')} days")
+        
+        context = "\n".join(context_parts)
+        
+        prompt = f"""You are an inventory assistant helping a user understand their inventory decisions.
+
+Context:
+{context}
+
+User's question: "{user_question}"
+
+Provide a clear, concise answer that:
+1. Directly answers their question
+2. References specific numbers from the context
+3. Explains the reasoning behind calculations
+4. Is friendly and conversational
+5. Is under 150 words
+
+Answer:"""
+
+        try:
+            response = await self.chat_completion(
+                prompt=prompt,
+                temperature=0.7,
+                max_tokens=400
+            )
+            return response.strip()
+            
+        except Exception as e:
+            print(f"❌ Error generating explanation: {e}")
+            
+            # Fallback response
+            if draft_reasoning:
+                final_qty = draft_reasoning.get('final_quantity') or draft_reasoning.get('suggested_qty', 0)
+                base_sales = draft_reasoning.get('base_sales', 0)
+                coverage = draft_reasoning.get('coverage_days', 30)
+                current_stock = product_data.get('current_stock', 0)
+                
+                return (f"Based on your recent sales of {base_sales:.1f} units per day and "
+                       f"current stock of {current_stock} units, I suggested {final_qty} units "
+                       f"to maintain {coverage} days of coverage. This includes safety stock to "
+                       f"account for demand variability. You can adjust this quantity if needed.")
+            else:
+                return (f"I understand you're asking about {user_question}. Based on the available data, "
+                       f"this calculation factors in your sales trends, seasonality, and safety stock "
+                       f"requirements. If you'd like more specific details, please let me know what "
+                       f"aspect you'd like me to explain further.")
+    
     async def explain_draft_reasoning(
         self,
         user_question: str,
@@ -231,58 +335,11 @@ Return ONLY valid JSON, no markdown, no explanation:"""
         product_data: Dict
     ) -> str:
         """
-        Generate natural language explanation for draft calculation.
-        
-        Args:
-            user_question: User's question
-            draft_reasoning: Reasoning from ReorderEngine
-            product_data: Product information
-            
-        Returns:
-            Natural language explanation
+        DEPRECATED: Use explain_inventory_reasoning instead.
+        Kept for backward compatibility.
         """
-        prompt = f"""You are an inventory assistant explaining reorder calculations.
-
-User asked: "{user_question}"
-
-Product: {product_data.get('title', 'Unknown product')}
-Current stock: {product_data.get('current_stock', 0)} units
-
-Draft calculation reasoning:
-- Base daily sales: {draft_reasoning.get('base_sales', 0)}
-- Trend factor: {draft_reasoning.get('trend_factor', 1.0)}x
-  Explanation: {draft_reasoning.get('trend_explanation', 'No trend data')}
-- Seasonal multiplier: {draft_reasoning.get('seasonal_factor', 1.0)}x
-  Explanation: {draft_reasoning.get('seasonal_explanation', 'No seasonal data')}
-- Safety stock: {draft_reasoning.get('safety_stock', 0)} units
-  Explanation: {draft_reasoning.get('safety_explanation', 'No safety data')}
-- Coverage days: {draft_reasoning.get('coverage_days', 30)}
-- Final suggested quantity: {draft_reasoning.get('final_quantity', 0)} units
-
-Your task:
-1. Answer the user's question directly and clearly
-2. Explain why this quantity makes sense using the data above
-3. Include specific numbers to support your explanation
-4. If the quantity seems high/low, explain why
-5. Offer actionable suggestions if the user wants to adjust
-
-Keep your response:
-- Friendly and conversational
-- Under 150 words
-- Helpful and specific
-- Include at least 2-3 specific numbers from the reasoning
-
-Respond naturally without repeating the prompt:"""
-
-        try:
-            response = await self.chat_completion(
-                prompt=prompt,
-                temperature=0.7,  # Higher for natural conversation
-                max_tokens=500
-            )
-            return response.strip()
-            
-        except Exception as e:
-            print(f"❌ Chat explanation error: {e}")
-            # Fallback explanation
-            return f"Based on your recent sales of {draft_reasoning.get('base_sales', 0)} units per day and current stock of {product_data.get('current_stock', 0)} units, I suggested {draft_reasoning.get('final_quantity', 0)} units to maintain {draft_reasoning.get('coverage_days', 30)} days of coverage. You can adjust this quantity if needed."
+        return await self.explain_inventory_reasoning(
+            user_question=user_question,
+            product_data=product_data,
+            draft_reasoning=draft_reasoning
+        )

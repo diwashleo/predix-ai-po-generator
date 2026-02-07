@@ -2,6 +2,8 @@
 Vendor Draft database model.
 Represents an auto-generated PO draft for one vendor.
 Contains multiple products from that vendor.
+
+FIXED: Removed circular foreign key to purchase_orders.
 """
 
 from sqlalchemy import Column, String, Integer, Numeric, DateTime, JSON, ForeignKey
@@ -62,11 +64,13 @@ class VendorDraft(Base):
         nullable=False,
         comment="Auto-delete after 7 days if not converted"
     )
+    
+    # FIXED: Store PO ID as string without foreign key constraint
+    # This breaks the circular dependency
     converted_to_po_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("purchase_orders.id", ondelete="SET NULL"),
+        String(36),  # Changed from UUID with FK to plain String
         nullable=True,
-        comment="Reference to PO if converted"
+        comment="Reference to PO UUID if converted (stored as string to avoid circular FK)"
     )
     converted_at = Column(DateTime, nullable=True)
     
@@ -74,7 +78,6 @@ class VendorDraft(Base):
     store = relationship("Store", back_populates="vendor_drafts")
     vendor = relationship("Vendor", back_populates="vendor_drafts")
     items = relationship("VendorDraftItem", back_populates="vendor_draft", cascade="all, delete-orphan")
-    purchase_order = relationship("PurchaseOrder", back_populates="vendor_draft", foreign_keys=[converted_to_po_id])
     
     def __repr__(self):
         return f"<VendorDraft(id={self.id}, vendor_id={self.vendor_id}, total_products={self.total_products}, status={self.status})>"

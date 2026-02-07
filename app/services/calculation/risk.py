@@ -1,5 +1,6 @@
 from typing import Dict, List, Optional
 import statistics
+from app.config import settings  # ← ADD THIS IMPORT
 
 
 class RiskCalculator:
@@ -14,8 +15,8 @@ class RiskCalculator:
         self,
         current_stock: int,
         sales_history: List[int],
-        threshold_high: int = 7,
-        threshold_medium: int = 14
+        threshold_high: int = None,  # ← Make optional
+        threshold_medium: int = None  # ← Make optional
     ):
         """
         Initialize risk calculator.
@@ -23,13 +24,15 @@ class RiskCalculator:
         Args:
             current_stock: Current inventory units
             sales_history: List of daily sales (last 30 days)
-            threshold_high: Days left for "High" risk (default: 7)
-            threshold_medium: Days left for "Medium" risk (default: 14)
+            threshold_high: Days left for "High" risk (default: from config)
+            threshold_medium: Days left for "Medium" risk (default: from config)
         """
         self.current_stock = current_stock
         self.sales_history = sales_history
-        self.threshold_high = threshold_high
-        self.threshold_medium = threshold_medium
+        
+        # ← USE CONFIG VALUES AS DEFAULTS
+        self.threshold_high = threshold_high if threshold_high is not None else settings.RISK_THRESHOLD_HIGH
+        self.threshold_medium = threshold_medium if threshold_medium is not None else settings.RISK_THRESHOLD_MEDIUM
     
     def calculate_daily_average(self) -> float:
         """
@@ -156,16 +159,16 @@ class RiskCalculator:
         """
         daily_avg = self.calculate_daily_average()
         
-        # Reason 1: Very low sales
-        if daily_avg < 0.5:
+        # Reason 1: Very low sales (use config)
+        if daily_avg < settings.LOW_CONFIDENCE_MIN_SALES:  # ← FROM CONFIG
             return True
         
-        # Reason 2: Insufficient data
-        if len(self.sales_history) < 14:
+        # Reason 2: Insufficient data (use config)
+        if len(self.sales_history) < settings.LOW_CONFIDENCE_MIN_DAYS:  # ← FROM CONFIG
             return True
         
-        # Reason 3: High volatility
-        if self.calculate_volatility() > 0.8:
+        # Reason 3: High volatility (use config)
+        if self.calculate_volatility() > settings.LOW_CONFIDENCE_MAX_VOLATILITY:  # ← FROM CONFIG
             return True
         
         return False

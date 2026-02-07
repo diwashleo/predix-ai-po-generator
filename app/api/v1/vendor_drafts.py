@@ -1,23 +1,30 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List, Optional, Dict
-from sqlalchemy.ext.asyncio import AsyncSession
+#app/api/v1/vendor_drafts.py
+
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
+from typing import List, Optional, Dict, Literal
+from sqlalchemy.orm import Session
+from pydantic import UUID4
 from app.db.session import get_db
-from app.schemas.vendor_draft import (
-    VendorDraftResponse,
-    VendorDraftDetailResponse,
+from app.models.vendor_draft import (
+    VendorDraft,
+    VendorDraftDetail,
     ConvertToPORequest,
     ConvertToPOResponse
 )
 from app.services.vendor_draft_service import VendorDraftService
+from app.services.rate_limiter import limiter
+from app.config import settings
 
-router = APIRouter()
+router = APIRouter(prefix="/vendor-drafts", tags=["vendor-drafts"])
 
 
-@router.get("", response_model=List[VendorDraftResponse])
-async def get_vendor_drafts(
-    store_id: str,
-    status: Optional[str] = "draft",
-    db: AsyncSession = Depends(get_db)
+@router.get("", response_model=List[VendorDraft])
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+def get_vendor_drafts(
+    request: Request, # required by limiter
+    store_id: UUID4 = Query(..., description="Store UUID"),
+    status: Optional[Literal["draft", "converted", "expired"]] = Query("draft", description="Draft status"),
+    db: Session = Depends(get_db)
 ):
     """
     Get all vendor drafts for a store.
@@ -27,20 +34,22 @@ async def get_vendor_drafts(
         - status: draft/converted/expired (default: draft)
     """
     service = VendorDraftService(db)
-    drafts = await service.get_vendor_drafts(store_id, status)
+    drafts = service.get_vendor_drafts(str(store_id), status)
     return drafts
 
 
-@router.get("/{draft_id}", response_model=VendorDraftDetailResponse)
-async def get_vendor_draft_detail(
-    draft_id: str,
-    db: AsyncSession = Depends(get_db)
+@router.get("/{draft_id}", response_model=VendorDraftDetail)
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+def get_vendor_draft_detail(
+    request: Request, # required by limiter
+    draft_id: UUID4,
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed view of a specific vendor draft including all items.
     """
     service = VendorDraftService(db)
-    draft = await service.get_draft_detail(draft_id)
+    draft = service.get_draft_detail(str(draft_id))
     
     if not draft:
         raise HTTPException(
@@ -52,10 +61,12 @@ async def get_vendor_draft_detail(
 
 
 @router.post("/{draft_id}/convert-to-po", response_model=ConvertToPOResponse)
-async def convert_draft_to_po(
-    draft_id: str,
-    request: ConvertToPORequest,
-    db: AsyncSession = Depends(get_db)
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+def convert_draft_to_po(
+    request: Request, # required by limiter
+    draft_id: UUID4,
+    po_request: ConvertToPORequest,
+    db: Session = Depends(get_db)
 ):
     """
     Convert vendor draft to Purchase Order.
@@ -67,10 +78,10 @@ async def convert_draft_to_po(
     service = VendorDraftService(db)
     
     try:
-        po = await service.convert_to_purchase_order(
-            draft_id=draft_id,
-            edited_quantities=request.edited_quantities,
-            notes=request.notes
+        po = service.convert_to_purchase_order(
+            draft_id=str(draft_id),
+            edited_quantities=po_request.edited_quantities,
+            notes=po_request.notes
         )
         return po
     except ValueError as e:
@@ -81,16 +92,18 @@ async def convert_draft_to_po(
 
 
 @router.delete("/{draft_id}")
-async def delete_vendor_draft(
-    draft_id: str,
-    db: AsyncSession = Depends(get_db)
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+def delete_vendor_draft(
+    request: Request, # required by limiter
+    draft_id: UUID4,
+    db: Session = Depends(get_db)
 ):
     """
     Delete a vendor draft (user doesn't want to proceed).
     """
     service = VendorDraftService(db)
     
-    deleted = await service.delete_draft(draft_id)
+    deleted = service.delete_draft(str(draft_id))
     
     if not deleted:
         raise HTTPException(
@@ -98,4 +111,85 @@ async def delete_vendor_draft(
             detail=f"Vendor draft {draft_id} not found"
         )
     
-    return {"message": "Vendor draft deleted successfully", "draft_id": draft_id}
+    return {"message": "Vendor draft deleted successfully", "draft_id": str(draft_id)}
+
+
+@router.post("/{draft_id}/chat", response_model=dict)
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+async def chat_about_draft(
+    request: Request, # required by limiter
+    draft_id: UUID4,
+    message: str = Query(..., min_length=3, max_length=500),
+    product_id: Optional[UUID4] = Query(None, description="Ask about specific product in draft"),
+    db: Session = Depends(get_db)
+):
+    """
+    Ask questions about a specific vendor draft.
+    
+    This is a convenience endpoint that automatically loads draft context.
+    
+    Query params:
+        - message: User's question
+        - product_id: Optional - ask about specific product in draft
+    
+    Examples:
+    - "Why are these quantities so high?"
+    - "What's the total cost breakdown?"
+    - "How was the Winter Jacket quantity calculated?"
+    """
+    from app.services.ai.client import AIClient
+    
+    # Get draft
+    service = VendorDraftService(db)
+    draft = service.get_draft_detail(str(draft_id))
+    
+    if not draft:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+    
+    # Prepare context
+    vendor_draft_data = {
+        "vendor_name": draft["vendor_name"],
+        "total_products": draft["total_products"],
+        "total_quantity": draft["total_quantity"],
+        "estimated_cost": draft["estimated_cost"],
+        "lead_time_days": draft.get("vendor_lead_time")
+    }
+    
+    product_data = {}
+    draft_reasoning = {}
+    
+    # If asking about specific product
+    if product_id:
+        # Find the product in draft items
+        item = next((i for i in draft["items"] if i["product_id"] == str(product_id)), None)
+        if item:
+            product_data = {
+                "title": item["product_name"],
+                "sku": item["sku"],
+                "current_stock": item["current_stock"],
+                "suggested_qty": item["suggested_qty"],
+                "risk_level": item["risk_level"],
+                "daily_sales": item["daily_sales"]
+            }
+            draft_reasoning = item.get("ai_reasoning", {})
+    
+    # Generate AI response
+    ai_client = AIClient()
+    response_text = await ai_client.explain_inventory_reasoning(
+        user_question=message,
+        product_data=product_data,
+        draft_reasoning=draft_reasoning,
+        vendor_draft_data=vendor_draft_data
+    )
+    
+    return {
+        "response": response_text,
+        "draft_id": str(draft_id),
+        "context": {
+            "vendor": vendor_draft_data,
+            "product": product_data if product_data else None
+        }
+    }

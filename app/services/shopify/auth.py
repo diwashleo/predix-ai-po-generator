@@ -7,7 +7,7 @@ import hmac
 import hashlib
 import httpx
 from typing import Dict
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from fastapi import HTTPException
 
 
@@ -112,7 +112,7 @@ class ShopifyAuth:
         # Sort params alphabetically and create query string
         # Format: key1=value1&key2=value2
         sorted_params = "&".join(
-            f"{key}={value}" 
+            f"{key}={quote(str(value), safe='')}" 
             for key, value in sorted(params_copy.items())
         )
         

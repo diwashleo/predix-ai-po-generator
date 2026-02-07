@@ -10,12 +10,17 @@ from typing import Optional, Literal
 from app.models.product import ProductResponse, ProductDetail, ProductListResponse
 from app.db.session import get_db
 from app.db.models.product import Product
+from app.services.rate_limiter import limiter
+from app.config import settings
+from fastapi import Request
 
 router = APIRouter(prefix="/products", tags=["products"])
 
 
 @router.get("", response_model=ProductListResponse)
+@limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def list_products(
+    request: Request, # required by limiter
     store_id: str = Query(..., description="Store UUID"),
     risk: Optional[Literal["High", "Medium", "Safe"]] = Query(
         None, 
@@ -94,7 +99,9 @@ async def list_products(
 
 
 @router.get("/{product_id}", response_model=ProductDetail)
+@limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def get_product_detail(
+    request: Request, # required by limiter
     product_id: str,
     db: Session = Depends(get_db)
 ):

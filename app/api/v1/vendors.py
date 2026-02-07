@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 from app.db.session import get_db
 from app.services.vendor.vendor_service import VendorService
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
 router = APIRouter(prefix="/vendors", tags=["vendors"])
 
@@ -42,15 +42,17 @@ class VendorResponse(BaseModel):
     has_learned_lead_time: bool
     last_order_date: Optional[str]
     
-    # Contact info
-    email: Optional[str]
-    phone: Optional[str]
-    contact_person: Optional[str]
-    full_address: Optional[str]
+    # Contact info - MAKE THESE OPTIONAL!
+    email: Optional[str] = None  # ✅ Added default None
+    phone: Optional[str] = None  # ✅ Added default None
+    contact_person: Optional[str] = None  # ✅ Added default None
+    full_address: Optional[str] = None  # ✅ Added default None
     has_contact_info: bool
     
     # Stats
     product_count: int
+    
+    model_config = ConfigDict(from_attributes=True)
 
 
 @router.get("", response_model=list[VendorResponse])

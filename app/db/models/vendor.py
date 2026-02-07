@@ -75,6 +75,7 @@ class Vendor(Base):
     
     # Relationships
     store = relationship("Store", back_populates="vendors")
+    products = relationship("Product", back_populates="vendor")
     vendor_drafts = relationship("VendorDraft", back_populates="vendor", cascade="all, delete-orphan")
     purchase_orders = relationship("PurchaseOrder", back_populates="vendor")
     
@@ -95,4 +96,4 @@ class Vendor(Base):
             f"{self.city}, {self.state} {self.postal_code}" if self.city else None,
             self.country
         ]
-        return "\n".join(filter(None, parts))
+        return "\n".join(filter(None, parts)) if any(parts) else ""

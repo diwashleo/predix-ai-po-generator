@@ -48,6 +48,7 @@ class VendorDraftItem(Base):
     ai_reasoning = Column(
         JSON,
         nullable=False,
+        default=dict,
         comment="Complete AI reasoning for this product's quantity"
     )
     

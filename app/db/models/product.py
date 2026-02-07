@@ -28,6 +28,14 @@ class Product(Base):
         index=True
     )
     
+    vendor_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("vendors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Vendor/supplier for this product"
+    )
+    
     # Shopify identifiers
     shopify_product_id = Column(String(100), nullable=False)
     shopify_variant_id = Column(String(100), nullable=True)
@@ -35,19 +43,52 @@ class Product(Base):
     # Basic product info
     sku = Column(String(255), nullable=True, index=True)
     title = Column(String, nullable=False)
-    vendor = Column(String(255), nullable=True, index=True)
     
     # Inventory
     current_stock = Column(Integer, default=0, nullable=False)
 
-    # Minimum Order Quantity (learned from drafts)
+    # Minimum Order Quantity (learned from drafts) - PRODUCT LEVEL
     moq = Column(
         Integer,
         nullable=True,
         comment="Minimum Order Quantity for this specific product (learned from user)"
     )
-        
-    # Sales analytics (calculated from sales_history)
+    
+    # Pricing
+    unit_cost = Column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="Cost per unit (if available)"
+    )
+    
+    # Sales analytics (cached from sales_history calculations)
+    daily_avg = Column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="Cached daily average sales"
+    )
+    
+    trend_factor = Column(
+        Numeric(5, 2),
+        default=1.0,
+        nullable=True,
+        comment="Sales trend factor (0.8-1.3)"
+    )
+    
+    volatility = Column(
+        Numeric(5, 2),
+        nullable=True,
+        comment="Sales volatility coefficient"
+    )
+    
+    seasonal_factor = Column(
+        Numeric(5, 2),
+        default=1.0,
+        nullable=True,
+        comment="Current seasonal multiplier (1.0-2.5x)"
+    )
+    
+    # Sales data (full 30-day history)
     sales_data = Column(
         JSON,
         nullable=True,
@@ -87,12 +128,12 @@ class Product(Base):
     
     # Relationships
     store = relationship("Store", back_populates="products")
+    vendor = relationship("Vendor", back_populates="products")
     sales_history = relationship(
         "SalesHistory",
         back_populates="product",
         cascade="all, delete-orphan"
     )
-    drafts = relationship("Draft", back_populates="product", cascade="all, delete-orphan")
     
     def __repr__(self):
         return f"<Product(id={self.id}, sku={self.sku}, title={self.title}, risk={self.risk_level})>"

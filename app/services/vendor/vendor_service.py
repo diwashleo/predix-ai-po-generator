@@ -2,9 +2,7 @@
 Vendor Learning Service.
 Manages vendor information and learns from draft edits.
 
-CORRECTED LOGIC:
-- Lead time: Stored at VENDOR level (same for all products)
-- MOQ: Stored at PRODUCT level (can differ per product)
+FIXED: Updated all queries to use vendor_id instead of vendor string.
 """
 
 from sqlalchemy.orm import Session
@@ -187,10 +185,9 @@ class VendorService:
         if not vendor:
             return None
         
-        # Count products
-        from app.db.models.product import Product
+        # Count products - FIXED: Use vendor_id
         product_count = self.db.query(Product).filter(
-            Product.vendor_id == vendor_id
+            Product.vendor_id == vendor_id  # ✅ FIXED
         ).count()
         
         return {
@@ -251,14 +248,8 @@ class VendorService:
                 "has_learned_data": False
             }
         
-        # Get vendor lead time
-        vendor = None
-        if product.vendor:
-            vendor = self.db.query(Vendor).filter(
-                Vendor.store_id == product.store_id,
-                Vendor.name == product.vendor
-            ).first()
-        
+        # Get vendor lead time - FIXED: Use relationship
+        vendor = product.vendor  # ✅ Use the relationship
         lead_time = vendor.lead_time_days if vendor else None
         moq = product.moq
         
@@ -275,7 +266,7 @@ class VendorService:
             "lead_time_days": lead_time,
             "moq": moq,
             "has_learned_data": has_learned_data,
-            "vendor_name": product.vendor if product.vendor else None
+            "vendor_name": vendor.name if vendor else None
         }
     
     def record_order(self, vendor_id: str):
@@ -296,13 +287,13 @@ class VendorService:
     
     def get_all_vendors(self, store_id: str) -> list:
         """
-        Get all vendors for a store.
+        Get all vendors for a store with complete information.
         
         Args:
             store_id: Store UUID
             
         Returns:
-            List of vendor dicts
+            List of vendor dicts with all fields
         """
         vendors = self.db.query(Vendor).filter(
             Vendor.store_id == store_id
@@ -314,16 +305,27 @@ class VendorService:
             # Count products from this vendor
             product_count = self.db.query(Product).filter(
                 Product.store_id == store_id,
-                Product.vendor == vendor.name
+                Product.vendor_id == vendor.id
             ).count()
             
             vendor_list.append({
                 "vendor_id": str(vendor.id),
                 "vendor_name": vendor.name,
+                
+                # Operational data
                 "lead_time_days": vendor.lead_time_days,
                 "has_learned_lead_time": vendor.lead_time_days is not None,
-                "product_count": product_count,
-                "last_order_date": vendor.last_order_date.isoformat() if vendor.last_order_date else None
+                "last_order_date": vendor.last_order_date.isoformat() if vendor.last_order_date else None,
+                
+                # Contact info (nullable fields)
+                "email": vendor.email,
+                "phone": vendor.phone,
+                "contact_person": vendor.contact_person,
+                "full_address": vendor.full_address,
+                "has_contact_info": vendor.has_contact_info,
+                
+                # Stats
+                "product_count": product_count
             })
         
         return vendor_list
@@ -343,9 +345,9 @@ class VendorService:
         if not vendor:
             return []
         
+        # FIXED: Use vendor_id
         products = self.db.query(Product).filter(
-            Product.store_id == vendor.store_id,
-            Product.vendor == vendor.name
+            Product.vendor_id == vendor_id  # ✅ FIXED: Use vendor_id
         ).all()
         
         return [

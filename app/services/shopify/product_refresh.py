@@ -10,6 +10,7 @@ from app.services.calculation.risk import RiskCalculator
 from app.db.models.product import Product
 from app.db.models.sales_history import SalesHistory
 from app.db.models.store import Store
+from app.services.encryption import encryption_service
 
 
 class ProductRefresh:
@@ -60,10 +61,21 @@ class ProductRefresh:
         if not store:
             raise ValueError(f"Store not found for product {self.product_id}")
         
+        # ==========================================
+        # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+        # ==========================================
+        try:
+            decrypted_token = encryption_service.decrypt(store.shopify_access_token)
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to decrypt access token: {str(e)}"
+            )
+
         # Step 3: Fetch fresh data from Shopify
         client = ShopifyClient(
             shop_domain=store.shopify_store_url,
-            access_token=store.shopify_access_token
+            access_token=decrypted_token
         )
         
         shopify_product = await client.get_product_by_id(product.shopify_product_id)

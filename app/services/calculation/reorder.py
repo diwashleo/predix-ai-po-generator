@@ -9,6 +9,7 @@ from typing import Dict, Optional
 from datetime import datetime
 from app.services.calculation.risk import RiskCalculator
 from app.services.ai.client import AIClient
+from app.config import settings  # ← ADD THIS IMPORT
 import math
 
 
@@ -41,22 +42,29 @@ class ReorderEngine:
     
     async def calculate_reorder_quantity(
         self,
-        coverage_days: int = 30,
+        coverage_days: int = None,  # ← Make optional
         lead_time_days: int = 10,
         moq: Optional[int] = None,
-        service_level: float = 0.95
+        service_level: float = None  # ← Make optional
     ) -> Dict:
         """
         Main calculation method - generates smart reorder suggestion.
         
         Args:
-            coverage_days: Target days of stock to maintain (default: 30)
+            coverage_days: Target days of stock to maintain (default: from config)
             lead_time_days: Vendor lead time (optional, for urgency calculation)
             moq: Minimum order quantity (optional, applies constraint)
+            service_level: Target service level (default: from config)
             
         Returns:
             Dict with suggested_qty, reasoning, and confidence
         """
+        
+        # ← USE CONFIG DEFAULTS
+        if coverage_days is None:
+            coverage_days = settings.DEFAULT_COVERAGE_DAYS
+        if service_level is None:
+            service_level = settings.DEFAULT_SERVICE_LEVEL
         
         # Step 1: Get risk analysis from sales data
         print(f"📊 Step 1: Analyzing sales trends...")
@@ -184,7 +192,7 @@ class ReorderEngine:
         base_sales: float,
         volatility: float,
         lead_time_days: int = 10,
-        service_level: float = 0.95
+        service_level: float = None  # ← Make optional
     ) -> Dict:
         """
         Calculate safety stock using statistical approach.
@@ -196,11 +204,15 @@ class ReorderEngine:
             base_sales: Average daily sales
             volatility: Sales volatility (coefficient of variation = stdev/mean)
             lead_time_days: Vendor lead time in days (default: 14)
-            service_level: Target service level (default: 0.95 = 95% confidence)
+            service_level: Target service level (default: from config)
             
         Returns:
             Dict with safety stock units and explanation
         """
+        
+        # ← USE CONFIG DEFAULT
+        if service_level is None:
+            service_level = settings.DEFAULT_SERVICE_LEVEL
         
         # Z-scores for common service levels
         z_scores = {
@@ -227,9 +239,9 @@ class ReorderEngine:
         # Calculate equivalent days of coverage
         safety_days = safety_stock_units / base_sales if base_sales > 0 else 0
         
-        # Cap safety stock at reasonable bounds (3-21 days)
-        max_safety_days = 21
-        min_safety_days = 3
+        # Cap safety stock at reasonable bounds (use config)
+        max_safety_days = settings.SAFETY_STOCK_MAX_DAYS  # ← FROM CONFIG
+        min_safety_days = settings.SAFETY_STOCK_MIN_DAYS  # ← FROM CONFIG
         
         if safety_days > max_safety_days:
             safety_stock_units = base_sales * max_safety_days
@@ -242,15 +254,14 @@ class ReorderEngine:
         else:
             capped = False
         
-        # Generate explanation
+        # Generate explanation (use config thresholds)
         confidence_pct = int(service_level * 100)
         
-        if volatility < 0.3:
+        # ← USE CONFIG THRESHOLDS
+        if volatility < settings.VOLATILITY_THRESHOLD_LOW:
             volatility_desc = "very stable"
-        elif volatility < 0.5:
+        elif volatility < settings.VOLATILITY_THRESHOLD_HIGH:
             volatility_desc = "moderately variable"
-        elif volatility < 0.7:
-            volatility_desc = "variable"
         else:
             volatility_desc = "highly unpredictable"
         
@@ -295,11 +306,11 @@ class ReorderEngine:
         if moq and calculated_qty < moq:
             return moq
         
-        # Round intelligently based on quantity size
-        if calculated_qty < 20:
+        # Round intelligently based on quantity size (use config)
+        if calculated_qty < settings.ROUND_THRESHOLD_SMALL:  # ← FROM CONFIG
             # Small quantities: round to nearest 1
             return int(round(calculated_qty))
-        elif calculated_qty < 100:
+        elif calculated_qty < settings.ROUND_THRESHOLD_MEDIUM:  # ← FROM CONFIG
             # Medium quantities: round to nearest 5
             return int(round(calculated_qty / 5) * 5)
         else:

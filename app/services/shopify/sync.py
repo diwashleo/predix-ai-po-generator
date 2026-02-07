@@ -1,8 +1,6 @@
 """
 Shopify Sync Service.
 Orchestrates the full sync process: products → AI classification → database.
-
-This is the CORE of your product - it brings everything together.
 """
 
 from sqlalchemy.orm import Session
@@ -11,12 +9,14 @@ from typing import Dict, List, Optional
 from app.services.shopify.client import ShopifyClient
 from app.services.ai.client import AIClient
 from app.services.calculation.risk import RiskCalculator
+from app.services.auto_draft_service import AutoDraftService
 from app.db.models.product import Product
 from app.db.models.sales_history import SalesHistory
 from app.db.models.store import Store
 from app.db.models.vendor import Vendor
-import random
-
+import traceback
+import statistics
+from app.services.encryption import encryption_service
 
 class ShopifySync:
     """
@@ -25,9 +25,10 @@ class ShopifySync:
     Workflow:
     1. Fetch products from Shopify
     2. Classify with AI (category, seasonality)
-    3. Generate sales history (mock data for now)
-    4. Calculate risk levels
-    5. Save everything to database
+    3. Calculate seasonal factors
+    4. Fetch real orders and create sales history
+    5. Calculate risk levels
+    6. Auto-generate vendor drafts
     """
     
     def __init__(
@@ -48,20 +49,29 @@ class ShopifySync:
         """
         self.db = db
         self.store_id = store_id
-        self.shopify_client = ShopifyClient(shop_domain, access_token)
+
+        # SECURITY FIX: DECRYPT TOKEN BEFORE USE
+        try:
+            decrypted_token = encryption_service.decrypt(access_token)
+            print(f"🔓 Access token decrypted successfully")
+        except Exception as e:
+            print(f"❌ Failed to decrypt access token: {e}")
+            raise ValueError(
+                "Failed to decrypt access token. "
+                "The encryption key may have changed or the token is corrupted."
+            )
+            
+        self.shopify_client = ShopifyClient(shop_domain, decrypted_token)
         self.ai_client = AIClient()
         
         print(f"🔄 ShopifySync initialized for store {store_id}")
     
-    async def sync_all(self, use_mock_sales: bool = True) -> Dict:
+    async def sync_all(self) -> Dict:
         """
         Execute full sync process.
         
         This is the main entry point - runs all sync steps.
         
-        Args:
-            use_mock_sales: If True, generate mock sales data (use until Shopify approves order access)
-            
         Returns:
             Sync summary with counts
         """
@@ -72,23 +82,28 @@ class ShopifySync:
         start_time = datetime.now()
         
         try:
-            # Step 1: Sync products from Shopify
-            print(f"📦 Step 1: Fetching products from Shopify...")
+            # Step 1: Sync store location (for hemisphere)
+            print(f"📍 Step 1: Syncing store location...")
+            await self.sync_store_location()
+            
+            # Step 2: Sync products from Shopify
+            print(f"\n📦 Step 2: Fetching products from Shopify...")
             products_synced = await self.sync_products()
             
-            # Step 2: Generate/sync sales history
-            if use_mock_sales:
-                print(f"\n📊 Step 2: Generating mock sales data...")
-                sales_records = await self.generate_mock_sales_history()
-            else:
-                print(f"\n📊 Step 2: Fetching real orders from Shopify...")
-                sales_records = await self.sync_orders()
+            # Step 3: Fetch real orders from Shopify
+            print(f"\n📊 Step 3: Fetching real orders from Shopify...")
+            sales_records = await self.sync_orders()
             
-            # Step 3: Calculate risk for all products
-            print(f"\n⚠️  Step 3: Calculating risk levels...")
+            # Step 4: Calculate risk for all products
+            print(f"\n⚠️  Step 4: Calculating risk levels...")
             products_analyzed = await self.calculate_all_risks()
             
-            # Step 4: Update store sync timestamp
+            # Step 5: AUTO-GENERATE VENDOR DRAFTS
+            print(f"\n📋 Step 5: Auto-generating vendor drafts...")
+            draft_service = AutoDraftService(self.db)
+            draft_service.generate_vendor_drafts(self.store_id)
+            
+            # Step 6: Update store sync timestamp
             store = self.db.query(Store).filter(Store.id == self.store_id).first()
             if store:
                 store.last_sync_at = datetime.utcnow()
@@ -116,6 +131,7 @@ class ShopifySync:
             
         except Exception as e:
             print(f"\n❌ SYNC FAILED: {e}")
+            traceback.print_exc()
             raise
     
     async def sync_products(self) -> int:
@@ -124,12 +140,18 @@ class ShopifySync:
         
         For each product:
         1. Fetch from Shopify
-        2. Classify with AI
-        3. Save/update in database
+        2. Create/link vendor
+        3. Classify with AI
+        4. Calculate seasonal factor
+        5. Save/update in database
         
         Returns:
             Number of products synced
         """
+        # Get store for location info
+        store = self.db.query(Store).filter(Store.id == self.store_id).first()
+        store_location = store.store_location or {"hemisphere": "Northern"}
+        
         # Fetch all products from Shopify
         shopify_products = await self.shopify_client.get_all_products()
         
@@ -142,9 +164,9 @@ class ShopifySync:
                 # Extract basic info
                 product_id = str(sp.get("id"))
                 title = sp.get("title")
-                vendor = sp.get("vendor", "Unknown")
+                vendor_name = sp.get("vendor", "Unknown")
                 
-                # Get first variant (simplified - in production, handle multiple variants)
+                # Get first variant
                 variants = sp.get("variants", [])
                 if not variants:
                     print(f"   ⚠️  Skipping {title} - no variants")
@@ -155,7 +177,21 @@ class ShopifySync:
                 variant_id = str(first_variant.get("id"))
                 current_stock = first_variant.get("inventory_quantity", 0)
                 
-                # Check if product already exists
+                # Get or create vendor
+                vendor = self.db.query(Vendor).filter(
+                    Vendor.store_id == self.store_id,
+                    Vendor.name == vendor_name
+                ).first()
+                
+                if not vendor:
+                    vendor = Vendor(
+                        store_id=self.store_id,
+                        name=vendor_name
+                    )
+                    self.db.add(vendor)
+                    self.db.flush()  # Get vendor.id
+                
+                # Check if product exists
                 existing_product = self.db.query(Product).filter(
                     Product.store_id == self.store_id,
                     Product.shopify_product_id == product_id,
@@ -163,30 +199,28 @@ class ShopifySync:
                 ).first()
                 
                 if existing_product:
-                    # Update existing product
+                    # Update existing
                     existing_product.title = title
-                    existing_product.vendor = vendor
+                    existing_product.vendor_id = vendor.id
                     existing_product.sku = sku
                     existing_product.current_stock = current_stock
                     existing_product.updated_at = datetime.utcnow()
                     
                     product = existing_product
-                    action = "updated"
                 else:
-                    # Create new product
+                    # Create new
                     product = Product(
                         store_id=self.store_id,
                         shopify_product_id=product_id,
                         shopify_variant_id=variant_id,
                         sku=sku,
                         title=title,
-                        vendor=vendor,
+                        vendor_id=vendor.id,
                         current_stock=current_stock
                     )
                     self.db.add(product)
-                    action = "created"
                 
-                # AI Classification (only if not already classified)
+                # AI Classification (only if not classified)
                 if not product.ai_classification:
                     print(f"   🤖 Classifying: {title[:40]}...")
                     
@@ -197,8 +231,17 @@ class ShopifySync:
                     )
                     
                     product.ai_classification = classification
-                    
                     print(f"      → {classification['category']} | {classification['seasonality']}")
+                
+                # Calculate seasonal factor
+                if product.ai_classification:
+                    current_month = datetime.now().month
+                    seasonal_result = await self.ai_client.get_seasonal_multiplier(
+                        product_classification=product.ai_classification,
+                        current_month=current_month,
+                        store_location=store_location
+                    )
+                    product.seasonal_factor = seasonal_result['multiplier']
                 
                 # Commit after each product
                 self.db.commit()
@@ -211,134 +254,146 @@ class ShopifySync:
                 
             except Exception as e:
                 print(f"   ❌ Error syncing product {sp.get('title')}: {e}")
+                traceback.print_exc()
                 self.db.rollback()
                 continue
         
         print(f"   ✅ Synced {products_synced} products")
         return products_synced
     
-    async def generate_mock_sales_history(self) -> int:
-        """
-        Generate mock sales data for testing.
-        
-        Use this until Shopify approves order access!
-        
-        For each product:
-        1. Generate realistic daily sales (last 30 days)
-        2. Save to sales_history table
-        3. Update product.sales_data
-        
-        Returns:
-            Number of sales records created
-        """
-        products = self.db.query(Product).filter(
-            Product.store_id == self.store_id
-        ).all()
-        
-        print(f"   Generating mock sales for {len(products)} products...")
-        
-        total_records = 0
-        
-        for product in products:
-            # Determine average daily sales based on product type
-            title_lower = product.title.lower()
-            
-            if any(word in title_lower for word in ["jacket", "coat", "winter", "sweater"]):
-                avg_sales = random.uniform(3, 8)  # Seasonal apparel
-                volatility = 0.4
-            elif any(word in title_lower for word in ["phone", "case", "electronics", "charger"]):
-                avg_sales = random.uniform(5, 12)  # Popular accessories
-                volatility = 0.3
-            elif any(word in title_lower for word in ["christmas", "holiday", "ornament", "decoration"]):
-                avg_sales = random.uniform(10, 20)  # Seasonal decorations
-                volatility = 0.5
-            else:
-                avg_sales = random.uniform(2, 6)  # Generic product
-                volatility = 0.35
-            
-            # Generate 30 days of sales
-            sales_history_list = []
-            
-            for i in range(30):
-                sale_date = date.today() - timedelta(days=30-i)
-                
-                # Add randomness
-                variation = random.uniform(-avg_sales * volatility, avg_sales * volatility)
-                quantity = max(0, int(avg_sales + variation))
-                
-                # Add occasional spikes (10% chance)
-                if random.random() < 0.1:
-                    quantity = int(quantity * random.uniform(2, 3))
-                
-                # Check if record exists
-                existing = self.db.query(SalesHistory).filter(
-                    SalesHistory.product_id == product.id,
-                    SalesHistory.date == sale_date
-                ).first()
-                
-                if not existing:
-                    sales_record = SalesHistory(
-                        store_id=self.store_id,
-                        product_id=product.id,
-                        date=sale_date,
-                        quantity_sold=quantity,
-                        is_promotional=quantity > avg_sales * 2  # Flag spikes
-                    )
-                    self.db.add(sales_record)
-                    total_records += 1
-                
-                sales_history_list.append(quantity)
-            
-            # Update product.sales_data
-            daily_avg = sum(sales_history_list) / len(sales_history_list)
-            last_7_avg = sum(sales_history_list[-7:]) / 7 if len(sales_history_list) >= 7 else daily_avg
-            
-            # Calculate volatility (coefficient of variation)
-            import statistics
-            stdev = statistics.stdev(sales_history_list) if len(sales_history_list) > 1 else 0
-            volatility_calc = stdev / daily_avg if daily_avg > 0 else 0
-            
-            product.sales_data = {
-                "last_30_days": sales_history_list,
-                "daily_avg": round(daily_avg, 2),
-                "last_7_avg": round(last_7_avg, 2),
-                "volatility": round(volatility_calc, 2)
-            }
-            
-            if total_records % 100 == 0 and total_records > 0:
-                print(f"      Generated {total_records} sales records...")
-        
-        self.db.commit()
-        
-        print(f"   ✅ Generated {total_records} mock sales records")
-        return total_records
-    
     async def sync_orders(self) -> int:
         """
-        Sync real orders from Shopify (when customer data access is approved).
+        Fetch real orders from Shopify and create sales history.
         
-        THIS WON'T WORK YET - Need Shopify approval!
+        Fetches orders from last 30 days and extracts sales data for each product.
         
         Returns:
             Number of sales records created
         """
-        print(f"   ⚠️  Real order sync not available yet")
-        print(f"   → Need Shopify customer data access approval")
-        print(f"   → Using mock data for now")
-        
-        return 0
+        try:
+            # Get orders from last 30 days
+            thirty_days_ago = datetime.utcnow() - timedelta(days=30)
+            thirty_days_ago_str = thirty_days_ago.strftime('%Y-%m-%dT%H:%M:%S-00:00')
+            
+            print(f"   📅 Fetching orders since: {thirty_days_ago.strftime('%Y-%m-%d')}")
+            
+            # Fetch orders from Shopify
+            orders = await self.shopify_client.get_orders(
+                created_at_min=thirty_days_ago_str,
+                status='any',
+                limit=250
+            )
+            
+            if not orders:
+                print(f"   ℹ️  No orders found in last 30 days")
+                print(f"   💡 This is normal for new/test stores")
+                return 0
+            
+            print(f"   📦 Found {len(orders)} orders")
+            
+            # Get all products for this store
+            products = self.db.query(Product).filter(
+                Product.store_id == self.store_id
+            ).all()
+            
+            # Create product lookup by Shopify product ID
+            product_map = {p.shopify_product_id: p for p in products}
+            
+            sales_created = 0
+            sales_by_product = {}  # Track sales per product for analytics
+            
+            for order in orders:
+                try:
+                    # Parse order date
+                    order_date_str = order.get('created_at', '')
+                    order_date = datetime.fromisoformat(order_date_str.replace('Z', '+00:00')).date()
+                    
+                    # Process each line item (product) in the order
+                    for line_item in order.get('line_items', []):
+                        product_id = str(line_item.get('product_id'))
+                        quantity = line_item.get('quantity', 1)
+                        
+                        # Find matching product in our database
+                        product = product_map.get(product_id)
+                        
+                        if not product:
+                            continue  # Skip products not in our system
+                        
+                        # Check if this sale already exists (avoid duplicates)
+                        existing_sale = self.db.query(SalesHistory).filter(
+                            SalesHistory.product_id == product.id,
+                            SalesHistory.date == order_date
+                        ).first()
+                        
+                        if existing_sale:
+                            # Update existing record (add to quantity)
+                            existing_sale.quantity_sold += quantity
+                        else:
+                            # Create new sales record
+                            sale = SalesHistory(
+                                store_id=self.store_id,
+                                product_id=product.id,
+                                date=order_date,
+                                quantity_sold=quantity,
+                                is_promotional=False
+                            )
+                            self.db.add(sale)
+                            sales_created += 1
+                        
+                        # Track for analytics
+                        if product.id not in sales_by_product:
+                            sales_by_product[product.id] = []
+                        sales_by_product[product.id].append(quantity)
+                    
+                except Exception as e:
+                    print(f"   ⚠️  Error processing order {order.get('id')}: {e}")
+                    continue
+            
+            # Commit all sales records
+            self.db.commit()
+            
+            # Update product.sales_data for each product with sales
+            for product_id, quantities in sales_by_product.items():
+                product = self.db.query(Product).filter(Product.id == product_id).first()
+                if product:
+                    # Get full 30-day history
+                    sales_records = self.db.query(SalesHistory).filter(
+                        SalesHistory.product_id == product_id
+                    ).order_by(SalesHistory.date.asc()).all()
+                    
+                    sales_history = [r.quantity_sold for r in sales_records]
+                    
+                    if sales_history:
+                        daily_avg = sum(sales_history) / len(sales_history)
+                        last_7 = sales_history[-7:] if len(sales_history) >= 7 else sales_history
+                        last_7_avg = sum(last_7) / len(last_7)
+                        
+                        stdev = statistics.stdev(sales_history) if len(sales_history) > 1 else 0
+                        volatility = stdev / daily_avg if daily_avg > 0 else 0
+                        
+                        product.sales_data = {
+                            "last_30_days": sales_history,
+                            "daily_avg": round(daily_avg, 2),
+                            "last_7_avg": round(last_7_avg, 2),
+                            "volatility": round(volatility, 2)
+                        }
+            
+            self.db.commit()
+            
+            print(f"   ✅ Created {sales_created} real sales records")
+            print(f"   📊 Updated analytics for {len(sales_by_product)} products")
+            
+            return sales_created
+            
+        except Exception as e:
+            print(f"   ❌ Error fetching orders: {e}")
+            traceback.print_exc()
+            print(f"   ⚠️  Continuing sync without sales data...")
+            return 0
     
     async def calculate_all_risks(self) -> int:
         """
         Calculate risk levels for all products.
-        
-        For each product:
-        1. Get sales history
-        2. Use RiskCalculator
-        3. Update product risk fields
-        
-        Returns:
-            Number of products analyzed
         """
         products = self.db.query(Product).filter(
             Product.store_id == self.store_id
@@ -352,22 +407,21 @@ class ShopifySync:
         safe_count = 0
         
         for product in products:
-            # Get sales history
             sales_records = self.db.query(SalesHistory).filter(
                 SalesHistory.product_id == product.id
             ).order_by(SalesHistory.date.asc()).all()
             
             if not sales_records:
-                # No sales data - mark as low confidence
                 product.risk_level = "Safe"
                 product.low_confidence = True
                 product.days_left = float('inf')
+                product.daily_avg = 0.0
+                product.trend_factor = 1.0
+                product.volatility = 0.0
                 continue
             
-            # Extract quantities
             sales_history = [r.quantity_sold for r in sales_records]
             
-            # Calculate risk
             calculator = RiskCalculator(
                 current_stock=product.current_stock,
                 sales_history=sales_history
@@ -379,9 +433,11 @@ class ShopifySync:
             product.days_left = analysis['days_left']
             product.risk_level = analysis['risk_level']
             product.low_confidence = analysis['low_confidence']
+            product.daily_avg = analysis['daily_avg']
+            product.trend_factor = analysis['trend_factor']
+            product.volatility = analysis['volatility']
             product.last_calculated_at = datetime.utcnow()
             
-            # Update sales_data if not already set
             if not product.sales_data:
                 product.sales_data = {
                     "last_30_days": sales_history,
@@ -391,7 +447,6 @@ class ShopifySync:
             
             analyzed_count += 1
             
-            # Count by risk level
             if analysis['risk_level'] == 'High':
                 high_risk_count += 1
             elif analysis['risk_level'] == 'Medium':
@@ -414,9 +469,6 @@ class ShopifySync:
     async def sync_store_location(self) -> Dict:
         """
         Get and save store location info (for hemisphere detection).
-        
-        Returns:
-            Store location dict
         """
         shop_info = await self.shopify_client.get_shop_info()
         
@@ -425,10 +477,10 @@ class ShopifySync:
             "country_code": shop_info.get("country_code", "US"),
             "city": shop_info.get("city", ""),
             "timezone": shop_info.get("iana_timezone", "America/New_York"),
-            "hemisphere": "Northern"  # Default
+            "hemisphere": "Northern"
         }
         
-        # Detect hemisphere based on country
+        # Detect hemisphere
         southern_countries = ["AU", "NZ", "ZA", "AR", "CL", "BR"]
         if shop_info.get("country_code") in southern_countries:
             location["hemisphere"] = "Southern"

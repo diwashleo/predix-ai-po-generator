@@ -10,8 +10,10 @@ Base = declarative_base()
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,  # Verify connections before using
-    pool_size=10,
-    max_overflow=20,
+    pool_size=10, # Maintain 10 connections in pool
+    max_overflow=20, # Allow up to 20 extra connections
+    pool_timeout=30, # 30 seconds
+    pool_recycle=3600, # Recycle connections after 1 hour
 )
 
 # Session factory
