@@ -7,11 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models.store import Store
+from app.db.models.product import Product
 from app.services.shopify.sync import ShopifySync
 from app.models.common import SuccessResponse
 from typing import Dict
 from app.services.rate_limiter import limiter
 from app.config import settings 
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -21,6 +24,7 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 async def trigger_sync(
     request: Request,  # required by limiter
     store_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -47,13 +51,16 @@ async def trigger_sync(
     """
     print(f"\n🔄 Manual sync triggered for store {store_id}")
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
+    # SECURITY CHECK: Verify user owns this store
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id  # ← CRITICAL
+    ).first()
     
     if not store:
         raise HTTPException(
-            status_code=404,
-            detail=f"Store {store_id} not found"
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
         )
     
     print(f"   Store: {store.shopify_store_url}")
@@ -90,6 +97,7 @@ async def trigger_sync(
 @router.get("/stores/{store_id}/status")
 async def get_sync_status(
     store_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -103,17 +111,19 @@ async def get_sync_status(
     Returns:
         Last sync info and product counts
     """
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
+    # SECURITY CHECK: Verify user owns this store
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id  # ← CRITICAL
+    ).first()
     
     if not store:
         raise HTTPException(
-            status_code=404,
-            detail=f"Store {store_id} not found"
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
         )
     
     # Get product counts
-    from app.db.models.product import Product
     
     total_products = db.query(Product).filter(
         Product.store_id == store_id
@@ -151,6 +161,7 @@ async def get_sync_status(
 @router.post("/stores/{store_id}/location", response_model=SuccessResponse)
 async def sync_store_location(
     store_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -165,12 +176,16 @@ async def sync_store_location(
         Success message with location info
     """
     # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
+    # SECURITY CHECK: Verify user owns this store
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id  # ← CRITICAL
+    ).first()
     
     if not store:
         raise HTTPException(
-            status_code=404,
-            detail=f"Store {store_id} not found"
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
         )
     
     # Initialize sync service

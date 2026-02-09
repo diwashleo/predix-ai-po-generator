@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     SHOPIFY_API_SECRET: str
     SHOPIFY_REDIRECT_URI: str
     SHOPIFY_SCOPES: str = "read_products,read_inventory,read_orders,read_locations"
+
+    # Google OAuth
+    GOOGLE_CLIENT_ID: str
+    GOOGLE_CLIENT_SECRET: str
+    GOOGLE_REDIRECT_URI: str
     
     # Risk thresholds (configurable)
     RISK_THRESHOLD_HIGH: int = 7  # days

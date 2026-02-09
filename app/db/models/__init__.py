@@ -11,8 +11,10 @@ from app.db.models.vendor_drafts import VendorDraft
 from app.db.models.vendor_draft_items import VendorDraftItem
 from app.db.models.purchase_orders import PurchaseOrder
 from app.db.models.purchase_order_items import PurchaseOrderItem
+from app.db.models.user import User
 
 __all__ = [
+    "User",
     "Store",
     "Vendor",
     "Product",

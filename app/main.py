@@ -7,7 +7,7 @@ from app.services.scheduler.sync_scheduler import scheduler
 from app.services.rate_limiter import limiter, rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.api.v1 import products, chat, sync, auth, shopify_test, vendors, vendor_drafts, purchase_orders
+from app.api.v1 import products, chat, sync, auth, shopify_test, vendors, vendor_drafts, purchase_orders, auth_user, auth_google
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -89,6 +89,8 @@ async def general_exception_handler(request: Request, exc: Exception):
     )
 
 # Include API routers
+app.include_router(auth_user.router, prefix="/api/v1")
+app.include_router(auth_google.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(products.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
@@ -143,3 +145,4 @@ if __name__ == "__main__":
         port=8000,
         reload=True
     )
+    

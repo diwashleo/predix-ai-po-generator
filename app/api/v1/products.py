@@ -3,44 +3,54 @@ Products API endpoints.
 Handles product listing, filtering, and detail views.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from typing import Optional, Literal
 from app.models.product import ProductResponse, ProductDetail, ProductListResponse
 from app.db.session import get_db
 from app.db.models.product import Product
+from app.db.models.store import Store
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
 from app.services.rate_limiter import limiter
 from app.config import settings
-from fastapi import Request
 
 router = APIRouter(prefix="/products", tags=["products"])
-
 
 @router.get("", response_model=ProductListResponse)
 @limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def list_products(
-    request: Request, # required by limiter
-    store_id: str = Query(..., description="Store UUID"),
-    risk: Optional[Literal["High", "Medium", "Safe"]] = Query(
-        None, 
-        description="Filter by risk level"
-    ),
+    store_id: str = Query(..., description="Store UUID"),  # ← Query params FIRST
+    risk: Optional[Literal["High", "Medium", "Safe"]] = Query(None, description="Filter by risk level"),
     vendor: Optional[str] = Query(None, description="Filter by vendor name"),
-    search: Optional[str] = Query(
-        None, 
-        description="Search product title or SKU"
-    ),
+    search: Optional[str] = Query(None, description="Search product title or SKU"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
+    request: Request = None,  # required by limiter
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Get all products for a store with risk levels.
     
+    **PROTECTED:** Requires authentication. Users can only see their own products.
+    
     Supports filtering by risk level, vendor, and text search.
     Returns paginated results.
     """
+
+    # SECURITY CHECK: Verify user owns this store
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id  # ← CRITICAL: Only user's stores
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
     
     # Build base query
     query = db.query(Product).filter(Product.store_id == store_id)
@@ -50,7 +60,7 @@ async def list_products(
         query = query.filter(Product.risk_level == risk)
     
     if vendor:
-        query = query.filter(Product.vendor.ilike(f"%{vendor}%"))
+        query = query.filter(Product.vendor.has(name=vendor))
     
     if search:
         search_pattern = f"%{search}%"
@@ -81,7 +91,7 @@ async def list_products(
                 id=str(p.id),
                 sku=p.sku or "",
                 title=p.title,
-                vendor=p.vendor or "",
+                vendor=p.vendor.name if p.vendor else "",
                 current_stock=p.current_stock,
                 daily_avg=daily_avg,
                 days_left=days_left,
@@ -101,12 +111,15 @@ async def list_products(
 @router.get("/{product_id}", response_model=ProductDetail)
 @limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def get_product_detail(
-    request: Request, # required by limiter
-    product_id: str,
+    product_id: str,  # ← Path parameter FIRST (no default)
+    request: Request = None,  # required by limiter
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a single product.
+    
+    **PROTECTED:** Requires authentication. Users can only see their own products.
     
     Returns full product details including:
     - Basic info (SKU, title, vendor, stock)
@@ -123,6 +136,18 @@ async def get_product_detail(
             status_code=404,
             detail=f"Product with id {product_id} not found"
         )
+
+    # SECURITY CHECK: Verify user owns this product's store
+    store = db.query(Store).filter(
+        Store.id == product.store_id,
+        Store.user_id == current_user.id  # ← CRITICAL: Only user's stores
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. You don't have permission to view this product."
+        )
     
     # Safely extract data
     sales_data = product.sales_data or {}
@@ -133,7 +158,7 @@ async def get_product_detail(
         id=str(product.id),
         sku=product.sku or "",
         title=product.title,
-        vendor=product.vendor or "",
+        vendor=product.vendor.name if product.vendor else "",
         current_stock=product.current_stock,
         daily_avg=daily_avg,
         days_left=days_left,

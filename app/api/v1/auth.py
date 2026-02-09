@@ -8,13 +8,17 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 import secrets
 import httpx
-
+from datetime import datetime
 from app.db.session import get_db
 from app.db.models.store import Store
+from app.db.models.user import User
 from app.services.shopify.auth import ShopifyAuth
-from app.services.encryption import encryption_service  # ← ADD THIS LINE
+from app.services.shopify.client import ShopifyClient
+from app.services.encryption import encryption_service
+from app.services.auth.jwt import create_access_token, create_refresh_token
+from app.services.auth.password import hash_password
 from app.services.rate_limiter import limiter
-from app.config import settings  # ← KEEP ONLY ONE
+from app.config import settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -30,10 +34,11 @@ async def shopify_install(
 
     Rate limit: 5 requests per minute (prevent abuse)
     
-    Flow:
-    1. User enters their shop domain (e.g., "mystore.myshopify.com")
-    2. We generate authorization URL
-    3. Redirect user to Shopify to approve permissions
+    This will:
+    1. Create authorization URL
+    2. Redirect to Shopify for approval
+    3. After approval, Shopify redirects back to /callback
+    4. We create/link user account and generate JWT tokens
     
     Query Params:
         shop: Shopify store domain
@@ -60,9 +65,6 @@ async def shopify_install(
         
         # Generate random state for CSRF protection
         state = secrets.token_urlsafe(32)
-        
-        # TODO: In production, store state in Redis/database with expiration
-        # For now, we'll skip state verification (NOT RECOMMENDED FOR PRODUCTION)
         
         # Generate authorization URL
         auth_url = auth.generate_install_url(
@@ -97,17 +99,15 @@ async def shopify_callback(
     """
     Step 2: Handle Shopify OAuth callback.
     
-    After user approves, Shopify redirects here with:
-    - shop: Store domain
-    - code: Temporary authorization code
-    - hmac: Signature to verify request is from Shopify
-    - timestamp, state, etc.
-    
+    After user approves, Shopify redirects here.
     We will:
     1. Verify HMAC (security check)
     2. Exchange code for access token
-    3. Save store to database
-    4. Redirect to dashboard (or trigger sync)
+    3. Get shop info (including owner email)
+    4. Find or create user account
+    5. Link store to user
+    6. Generate JWT tokens
+    7. Redirect to frontend with tokens
     
     Query Params:
         shop: Shopify store domain
@@ -115,8 +115,9 @@ async def shopify_callback(
         hmac: HMAC signature
         
     Returns:
-        Success message with store_id
+        Redirect to frontend with tokens
     """
+    
     print(f"\n🔄 OAuth callback received from {shop}")
     
     # Initialize OAuth handler
@@ -150,7 +151,47 @@ async def shopify_callback(
             code=code
         )
         
-        # SECURITY FIX: ENCRYPT TOKEN BEFORE SAVING
+        # Step 4: Get shop info (including owner email)
+        print(f"📋 Fetching shop info to get owner email...")
+        
+        
+        shopify_client = ShopifyClient(shop_domain, access_token)
+        shop_info = await shopify_client.get_shop_info()
+        
+        shop_owner_email = shop_info.get("email")
+        shop_owner_name = shop_info.get("shop_owner") or shop_info.get("name")
+        
+        if not shop_owner_email:
+            print(f"⚠️  No email found in shop info, using default")
+            shop_owner_email = f"{shop_domain.split('.')[0]}@shopify-store.com"
+        
+        print(f"📧 Shop owner email: {shop_owner_email}")
+        
+        # Step 5: Find or create user
+        user = db.query(User).filter(User.email == shop_owner_email).first()
+        
+        if user:
+            print(f"✅ User already exists: {user.email}")
+        else:
+            print(f"✨ Creating new user account for: {shop_owner_email}")
+            
+            # Generate random password (user can set their own later)
+            random_password = secrets.token_urlsafe(16)
+            
+            user = User(
+                email=shop_owner_email,
+                password_hash=hash_password(random_password),
+                full_name=shop_owner_name,
+                is_active=True,
+                created_at=datetime.utcnow(),
+                last_login_at=datetime.utcnow()
+            )
+            db.add(user)
+            db.flush()  # Get user.id
+            
+            print(f"✅ User created: {user.email} (ID: {user.id})")
+        
+        # Step 6: Encrypt access token
         print(f"🔐 Encrypting access token...")
         try:
             encrypted_token = encryption_service.encrypt(access_token)
@@ -161,16 +202,17 @@ async def shopify_callback(
                 status_code=500,
                 detail="Failed to secure access token"
             )
-
-        # Step 4: Check if store already exists
+        
+        # Step 7: Check if store already exists
         existing_store = db.query(Store).filter(
             Store.shopify_store_url == shop_domain
         ).first()
         
         if existing_store:
-            print(f"♻️  Store already exists, updating token...")
+            print(f"♻️  Store already exists, updating...")
             # Update existing store
             existing_store.shopify_access_token = encrypted_token
+            existing_store.user_id = user.id  # Link to user
             existing_store.subscription_status = "trial"
             db.commit()
             store_id = str(existing_store.id)
@@ -178,6 +220,7 @@ async def shopify_callback(
             print(f"✨ Creating new store record...")
             # Create new store
             new_store = Store(
+                user_id=user.id,  # Link to user
                 shopify_store_url=shop_domain,
                 shopify_access_token=encrypted_token,
                 subscription_status="trial"
@@ -190,22 +233,42 @@ async def shopify_callback(
         print(f"✅ Store saved successfully!")
         print(f"   Store ID: {store_id}")
         print(f"   Domain: {shop_domain}")
+        print(f"   User: {user.email}")
         
-        # Step 5: TODO - Trigger first sync in background
-        # For now, we'll return success and sync manually
+        # Step 8: Generate JWT tokens for the user
+        print(f"🎟️  Generating JWT tokens...")
+        jwt_access_token = create_access_token(data={
+            "user_id": str(user.id),
+            "email": user.email
+        })
         
-        return {
-            "success": True,
-            "message": "Store connected successfully!",
-            "store_id": store_id,
-            "shop_domain": shop_domain,
-            "next_steps": "Run initial sync to import products"
-        }
+        jwt_refresh_token = create_refresh_token(data={
+            "user_id": str(user.id)
+        })
+        
+        print(f"✅ JWT tokens generated")
+        
+        # Step 9: Redirect to frontend with tokens
+        # TODO: Replace with your actual frontend URL
+        frontend_url = "http://localhost:3000"  # React/Next.js default
+        
+        redirect_url = (
+            f"{frontend_url}/auth/callback"
+            f"?access_token={jwt_access_token}"
+            f"&refresh_token={jwt_refresh_token}"
+            f"&store_id={store_id}"
+        )
+        
+        print(f"🔀 Redirecting to frontend...")
+        
+        return RedirectResponse(url=redirect_url)
         
     except HTTPException:
         raise
     except Exception as e:
         print(f"❌ Callback error: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(
             status_code=500,
             detail=f"Failed to complete OAuth flow: {str(e)}"

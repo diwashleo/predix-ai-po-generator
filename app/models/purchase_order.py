@@ -2,7 +2,7 @@
 Purchase Order Pydantic models.
 """
 
-from pydantic import BaseModel, Field, EmailStr, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, List
 from datetime import datetime
 
@@ -72,27 +72,3 @@ class PurchaseOrderDetailResponse(BaseModel):
     received_at: Optional[datetime] = None
     
     model_config = ConfigDict(from_attributes=True)
-
-
-class SendPOEmailRequest(BaseModel):
-    """Request to send PO via email."""
-    vendor_email: EmailStr = Field(..., description="Vendor's email address")
-    sender_email: EmailStr = Field(..., description="Your store's email address")
-    cc_emails: Optional[List[EmailStr]] = Field(None, description="CC email addresses")
-    save_contact: bool = Field(True, description="Save vendor email for future use")
-    
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "vendor_email": "orders@supplyco.com",
-                "sender_email": "yourstore@example.com",
-                "cc_emails": ["manager@example.com"],
-                "save_contact": True
-            }
-        }
-    )
-
-
-class MarkSentRequest(BaseModel):
-    """Request to manually mark PO as sent."""
-    sent_date: Optional[datetime] = Field(None, description="When it was sent (default: now)")

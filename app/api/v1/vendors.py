@@ -9,6 +9,9 @@ from typing import Optional
 from app.db.session import get_db
 from app.services.vendor.vendor_service import VendorService
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
+from app.db.models.store import Store
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/vendors", tags=["vendors"])
 
@@ -58,9 +61,23 @@ class VendorResponse(BaseModel):
 @router.get("", response_model=list[VendorResponse])
 async def list_vendors(
     store_id: str = Query(..., description="Store UUID"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Get all vendors for a store with complete information."""
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     vendor_service = VendorService(db)
     vendors = vendor_service.get_all_vendors(store_id)
     return vendors
@@ -69,9 +86,23 @@ async def list_vendors(
 @router.get("/{vendor_id}", response_model=VendorResponse)
 async def get_vendor(
     vendor_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Get detailed vendor information (operational + contact)."""
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     vendor_service = VendorService(db)
     vendor_info = vendor_service.get_vendor_info(vendor_id)
     
@@ -85,9 +116,23 @@ async def get_vendor(
 async def update_vendor_operational(
     vendor_id: str,
     updates: VendorUpdate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Update vendor operational data (lead time)."""
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     vendor_service = VendorService(db)
     
     if updates.lead_time_days is not None:
@@ -107,12 +152,26 @@ async def update_vendor_operational(
 async def update_vendor_contact(
     vendor_id: str,
     contact: VendorContactUpdate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Update vendor contact information.
     Used when sending first PO via email.
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     vendor_service = VendorService(db)
     
     updated = vendor_service.update_contact_info(
@@ -130,9 +189,23 @@ async def update_vendor_contact(
 @router.get("/{vendor_id}/products")
 async def get_vendor_products(
     vendor_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Get all products from a specific vendor."""
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     vendor_service = VendorService(db)
     products = vendor_service.get_vendor_products(vendor_id)
     

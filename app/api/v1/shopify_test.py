@@ -8,18 +8,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models.store import Store
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
 from app.services.shopify.client import ShopifyClient
 from app.services.encryption import encryption_service
 
 router = APIRouter(prefix="/test/shopify", tags=["shopify-test"])
 
-# TODO: In production, add authentication to these endpoints
-# or remove them entirely - they expose sensitive data!
-
-
 @router.get("/{store_id}/shop-info")
 async def test_get_shop_info(
     store_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -32,10 +31,14 @@ async def test_get_shop_info(
     """
     print(f"\n🧪 TEST: Get shop info for store {store_id}")
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
+    # Security check
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
     if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
+        raise HTTPException(status_code=403, detail="Access denied")
     
     # SECURITY FIX: DECRYPT TOKEN BEFORE USE
     try:
@@ -72,6 +75,7 @@ async def test_get_shop_info(
 async def test_get_products(
     store_id: str,
     limit: int = 10,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -81,14 +85,16 @@ async def test_get_products(
     """
     print(f"\n🧪 TEST: Get products for store {store_id} (limit: {limit})")
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
-    if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
+    # Security check
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
     
-    # ==========================================
+    if not store:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
     # SECURITY FIX: DECRYPT TOKEN BEFORE USE
-    # ==========================================
     try:
         decrypted_token = encryption_service.decrypt(store.shopify_access_token)
     except Exception as e:
@@ -136,6 +142,7 @@ async def test_get_orders(
     store_id: str,
     days: int = 30,
     limit: int = 10,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -145,14 +152,16 @@ async def test_get_orders(
     """
     print(f"\n🧪 TEST: Get orders for store {store_id} (last {days} days, limit: {limit})")
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
-    if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
+    # Security check
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
     
-    # ==========================================
+    if not store:
+        raise HTTPException(status_code=403, detail="Access denied")
+
     # SECURITY FIX: DECRYPT TOKEN BEFORE USE
-    # ==========================================
     try:
         decrypted_token = encryption_service.decrypt(store.shopify_access_token)
     except Exception as e:
@@ -205,6 +214,7 @@ async def test_get_orders(
 async def test_extract_sales_data(
     store_id: str,
     days: int = 30,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -213,15 +223,17 @@ async def test_extract_sales_data(
     Shows how orders are converted to daily sales per product.
     """
     print(f"\n🧪 TEST: Extract sales data for store {store_id} (last {days} days)")
+
+    # Security check
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
     if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
-    
-    # ==========================================
+        raise HTTPException(status_code=403, detail="Access denied")
+
     # SECURITY FIX: DECRYPT TOKEN BEFORE USE
-    # ==========================================
     try:
         decrypted_token = encryption_service.decrypt(store.shopify_access_token)
     except Exception as e:
@@ -267,6 +279,7 @@ async def test_extract_sales_data(
 @router.get("/{store_id}/locations")
 async def test_get_locations(
     store_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -274,16 +287,19 @@ async def test_get_locations(
     
     Shows warehouse/location info (needed for inventory).
     """
-    print(f"\n🧪 TEST: Get locations for store {store_id}")
+
+    # Security check
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
     
-    # Get store
-    store = db.query(Store).filter(Store.id == store_id).first()
     if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
-    
-    # ==========================================
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    print(f"\n🧪 TEST: Get locations for store {store_id}")
+
     # SECURITY FIX: DECRYPT TOKEN BEFORE USE
-    # ==========================================
     try:
         decrypted_token = encryption_service.decrypt(store.shopify_access_token)
     except Exception as e:

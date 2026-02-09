@@ -6,11 +6,12 @@ from pydantic import UUID4
 from app.db.session import get_db
 from app.models.purchase_order import (
     PurchaseOrderResponse,
-    PurchaseOrderDetailResponse,
-    SendPOEmailRequest,
-    MarkSentRequest
+    PurchaseOrderDetailResponse
 )
 from app.services.purchase_order_service import PurchaseOrderService
+from app.db.models.store import Store
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
 
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
 def get_purchase_orders(
     store_id: UUID4 = Query(..., description="Store UUID"),
     status: Optional[Literal["draft", "sent", "received", "cancelled"]] = Query(None, description="Filter by status"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -28,6 +30,18 @@ def get_purchase_orders(
         - store_id: Store UUID
         - status: sent/received/pending (optional filter)
     """
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = PurchaseOrderService(db)
     pos = service.get_purchase_orders(str(store_id), status)
     return pos
@@ -36,11 +50,24 @@ def get_purchase_orders(
 @router.get("/{po_id}", response_model=PurchaseOrderDetailResponse)
 def get_purchase_order_detail(
     po_id: UUID4,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Get detailed view of a specific purchase order.
     """
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = PurchaseOrderService(db)
     po = service.get_po_detail(str(po_id))
     
@@ -52,48 +79,28 @@ def get_purchase_order_detail(
     
     return po
 
-
-@router.post("/{po_id}/send-email")
-def send_po_email(
-    po_id: UUID4,
-    request: SendPOEmailRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Send PO to vendor via email.
-    
-    Body:
-        - vendor_email: Vendor's email address
-        - sender_email: Your store's email
-        - cc_emails: Optional CC list
-        - save_contact: Save vendor contact info (default: true)
-    """
-    service = PurchaseOrderService(db)
-    
-    try:
-        result = service.send_po_email(
-            po_id=str(po_id),
-            vendor_email=request.vendor_email,
-            sender_email=request.sender_email,
-            cc_emails=request.cc_emails,
-            save_contact=request.save_contact
-        )
-        return result
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
-        )
-
-
 @router.get("/{po_id}/pdf")
 def download_po_pdf(
     po_id: UUID4,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Download PO as PDF.
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = PurchaseOrderService(db)
     
     try:
@@ -108,46 +115,3 @@ def download_po_pdf(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e)
         )
-
-
-@router.put("/{po_id}/mark-sent")
-def mark_po_sent(
-    po_id: UUID4,
-    request: MarkSentRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Manually mark PO as sent (if not emailed through system).
-    """
-    service = PurchaseOrderService(db)
-    
-    result = service.mark_as_sent(str(po_id), request.sent_date)
-    
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Purchase order {po_id} not found"
-        )
-    
-    return {"message": "Purchase order marked as sent", "po_id": str(po_id)}
-
-
-@router.put("/{po_id}/mark-received")
-def mark_po_received(
-    po_id: UUID4,
-    db: Session = Depends(get_db)
-):
-    """
-    Mark PO as received.
-    """
-    service = PurchaseOrderService(db)
-    
-    result = service.mark_as_received(str(po_id))
-    
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Purchase order {po_id} not found"
-        )
-    
-    return {"message": "Purchase order marked as received", "po_id": str(po_id)}

@@ -14,6 +14,10 @@ from app.models.vendor_draft import (
 from app.services.vendor_draft_service import VendorDraftService
 from app.services.rate_limiter import limiter
 from app.config import settings
+from app.db.models.store import Store
+from app.db.models.user import User
+from app.api.dependencies.auth import get_current_user
+from app.services.ai.client import AIClient
 
 router = APIRouter(prefix="/vendor-drafts", tags=["vendor-drafts"])
 
@@ -24,6 +28,7 @@ def get_vendor_drafts(
     request: Request, # required by limiter
     store_id: UUID4 = Query(..., description="Store UUID"),
     status: Optional[Literal["draft", "converted", "expired"]] = Query("draft", description="Draft status"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -33,6 +38,19 @@ def get_vendor_drafts(
         - store_id: Store UUID
         - status: draft/converted/expired (default: draft)
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = VendorDraftService(db)
     drafts = service.get_vendor_drafts(str(store_id), status)
     return drafts
@@ -43,11 +61,25 @@ def get_vendor_drafts(
 def get_vendor_draft_detail(
     request: Request, # required by limiter
     draft_id: UUID4,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Get detailed view of a specific vendor draft including all items.
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = VendorDraftService(db)
     draft = service.get_draft_detail(str(draft_id))
     
@@ -66,6 +98,7 @@ def convert_draft_to_po(
     request: Request, # required by limiter
     draft_id: UUID4,
     po_request: ConvertToPORequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -75,6 +108,19 @@ def convert_draft_to_po(
         - edited_quantities: Optional dict of {product_id: new_quantity}
         - notes: Optional PO notes
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = VendorDraftService(db)
     
     try:
@@ -96,11 +142,25 @@ def convert_draft_to_po(
 def delete_vendor_draft(
     request: Request, # required by limiter
     draft_id: UUID4,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Delete a vendor draft (user doesn't want to proceed).
     """
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     service = VendorDraftService(db)
     
     deleted = service.delete_draft(str(draft_id))
@@ -121,6 +181,7 @@ async def chat_about_draft(
     draft_id: UUID4,
     message: str = Query(..., min_length=3, max_length=500),
     product_id: Optional[UUID4] = Query(None, description="Ask about specific product in draft"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -137,8 +198,20 @@ async def chat_about_draft(
     - "What's the total cost breakdown?"
     - "How was the Winter Jacket quantity calculated?"
     """
-    from app.services.ai.client import AIClient
+       
+
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == store_id,
+        Store.user_id == current_user.id
+    ).first()
     
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     # Get draft
     service = VendorDraftService(db)
     draft = service.get_draft_detail(str(draft_id))

@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from app.db.session import get_db
 from app.db.models.product import Product
+from app.db.models.store import Store
+from app.db.models.user import User
 from app.db.models.vendor_drafts import VendorDraft
 from app.db.models.vendor_draft_items import VendorDraftItem
 from app.services.ai.client import AIClient
@@ -16,6 +18,7 @@ from app.models.chat import ChatRequest, ChatResponse
 from app.services.vendor_draft_service import VendorDraftService
 from app.services.rate_limiter import limiter
 from app.config import settings
+from app.api.dependencies.auth import get_current_user 
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -24,6 +27,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 async def chat_query(
     request: Request, # required by limiter
     chat_request: ChatRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -42,7 +46,18 @@ async def chat_query(
     - "What happens if I wait 5 more days?"
     - "Why is Winter Jacket quantity so high?"
     """
+    # SECURITY CHECK: Verify user owns this store
+    store = db.query(Store).filter(
+        Store.id == chat_request.store_id,
+        Store.user_id == current_user.id  # ← CRITICAL
+    ).first()
     
+    if not store:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Store not found or you don't have permission."
+        )
+
     print(f"\n💬 Chat query: {chat_request.message}")
     
     context = {}
