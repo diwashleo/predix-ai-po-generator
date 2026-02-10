@@ -11,6 +11,7 @@ from app.services.vendor.vendor_service import VendorService
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 from app.db.models.store import Store
 from app.db.models.user import User
+from app.db.models.vendor import Vendor
 from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/vendors", tags=["vendors"])
@@ -46,10 +47,10 @@ class VendorResponse(BaseModel):
     last_order_date: Optional[str]
     
     # Contact info - MAKE THESE OPTIONAL!
-    email: Optional[str] = None  # ✅ Added default None
-    phone: Optional[str] = None  # ✅ Added default None
-    contact_person: Optional[str] = None  # ✅ Added default None
-    full_address: Optional[str] = None  # ✅ Added default None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    contact_person: Optional[str] = None
+    full_address: Optional[str] = None
     has_contact_info: bool
     
     # Stats
@@ -91,16 +92,22 @@ async def get_vendor(
 ):
     """Get detailed vendor information (operational + contact)."""
 
-    # SECURITY CHECK
+    # First, get the vendor to find its store_id
+    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+    
+    if not vendor:
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
+
+    # SECURITY CHECK - verify user owns this vendor's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == vendor.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to access this vendor."
         )
 
     vendor_service = VendorService(db)
@@ -121,16 +128,22 @@ async def update_vendor_operational(
 ):
     """Update vendor operational data (lead time)."""
 
-    # SECURITY CHECK
+    # First, get the vendor to find its store_id
+    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+    
+    if not vendor:
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
+
+    # SECURITY CHECK - verify user owns this vendor's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == vendor.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to update this vendor."
         )
 
     vendor_service = VendorService(db)
@@ -160,16 +173,22 @@ async def update_vendor_contact(
     Used when sending first PO via email.
     """
 
-    # SECURITY CHECK
+    # First, get the vendor to find its store_id
+    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+    
+    if not vendor:
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
+
+    # SECURITY CHECK - verify user owns this vendor's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == vendor.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to update this vendor."
         )
 
     vendor_service = VendorService(db)
@@ -194,16 +213,22 @@ async def get_vendor_products(
 ):
     """Get all products from a specific vendor."""
 
-    # SECURITY CHECK
+    # First, get the vendor to find its store_id
+    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+    
+    if not vendor:
+        raise HTTPException(status_code=404, detail=f"Vendor {vendor_id} not found")
+
+    # SECURITY CHECK - verify user owns this vendor's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == vendor.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to access this vendor's products."
         )
 
     vendor_service = VendorService(db)

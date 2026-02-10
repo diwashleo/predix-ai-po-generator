@@ -46,20 +46,53 @@ async def chat_query(
     - "What happens if I wait 5 more days?"
     - "Why is Winter Jacket quantity so high?"
     """
+
+    print(f"\n💬 Chat query: {chat_request.message}")
+    
+    # We need to determine the store_id from the context (product or draft)
+    store_id = None
+    
+    # Try to get store_id from product
+    if chat_request.product_id:
+        product = db.query(Product).filter(Product.id == chat_request.product_id).first()
+        if product:
+            store_id = product.store_id
+    
+    # Try to get store_id from vendor draft
+    elif chat_request.vendor_draft_id:
+        vendor_draft = db.query(VendorDraft).filter(
+            VendorDraft.id == chat_request.vendor_draft_id
+        ).first()
+        if vendor_draft:
+            store_id = vendor_draft.store_id
+    
+    # Try to get store_id from draft item
+    elif chat_request.vendor_draft_item_id:
+        draft_item = db.query(VendorDraftItem).filter(
+            VendorDraftItem.id == chat_request.vendor_draft_item_id
+        ).first()
+        if draft_item and draft_item.draft:
+            store_id = draft_item.draft.store_id
+    
+    # If no context provided or not found, reject
+    if not store_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide product_id, vendor_draft_id, or vendor_draft_item_id for context."
+        )
+    
     # SECURITY CHECK: Verify user owns this store
     store = db.query(Store).filter(
-        Store.id == chat_request.store_id,
-        Store.user_id == current_user.id  # ← CRITICAL
+        Store.id == store_id,
+        Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to access this resource."
         )
 
-    print(f"\n💬 Chat query: {chat_request.message}")
-    
     context = {}
     product_data = {}
     draft_reasoning = {}

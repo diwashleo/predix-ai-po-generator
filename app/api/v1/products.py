@@ -21,29 +21,29 @@ router = APIRouter(prefix="/products", tags=["products"])
 @router.get("", response_model=ProductListResponse)
 @limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def list_products(
-    store_id: str = Query(..., description="Store UUID"),  # ← Query params FIRST
+    store_id: str = Query(..., description="Store UUID"),
     risk: Optional[Literal["High", "Medium", "Safe"]] = Query(None, description="Filter by risk level"),
     vendor: Optional[str] = Query(None, description="Filter by vendor name"),
     search: Optional[str] = Query(None, description="Search product title or SKU"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-    request: Request = None,  # required by limiter
+    request: Request = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Get all products for a store with risk levels.
+    Get all products for a store with risk levels and pricing.
     
     **PROTECTED:** Requires authentication. Users can only see their own products.
     
     Supports filtering by risk level, vendor, and text search.
-    Returns paginated results.
+    Returns paginated results with financial metrics.
     """
 
     # SECURITY CHECK: Verify user owns this store
     store = db.query(Store).filter(
         Store.id == store_id,
-        Store.user_id == current_user.id  # ← CRITICAL: Only user's stores
+        Store.user_id == current_user.id
     ).first()
     
     if not store:
@@ -96,7 +96,17 @@ async def list_products(
                 daily_avg=daily_avg,
                 days_left=days_left,
                 risk_level=p.risk_level or "Safe",
-                low_confidence=p.low_confidence
+                low_confidence=p.low_confidence,
+                # NEW: Pricing fields 💰
+                selling_price=float(p.selling_price) if p.selling_price else None,
+                unit_cost=float(p.unit_cost) if p.unit_cost else None,
+                currency=p.currency,
+                # NEW: Calculated financial metrics 📊
+                profit_margin=p.profit_margin,
+                profit_per_unit=p.profit_per_unit,
+                inventory_value_cost=p.inventory_value_cost,
+                inventory_value_retail=p.inventory_value_retail,
+                potential_profit=p.potential_profit
             )
         )
     
@@ -111,8 +121,8 @@ async def list_products(
 @router.get("/{product_id}", response_model=ProductDetail)
 @limiter.limit(settings.RATE_LIMIT_PRODUCTS)
 async def get_product_detail(
-    product_id: str,  # ← Path parameter FIRST (no default)
-    request: Request = None,  # required by limiter
+    product_id: str,
+    request: Request = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -123,9 +133,11 @@ async def get_product_detail(
     
     Returns full product details including:
     - Basic info (SKU, title, vendor, stock)
+    - Pricing (selling price, cost, profit margin)
     - Sales data (30-day history, averages, volatility)
     - AI classification (category, seasonality, peak months)
     - Risk analysis (days left, risk level, confidence)
+    - Financial metrics (inventory value, potential profit)
     """
     
     # Query product
@@ -140,7 +152,7 @@ async def get_product_detail(
     # SECURITY CHECK: Verify user owns this product's store
     store = db.query(Store).filter(
         Store.id == product.store_id,
-        Store.user_id == current_user.id  # ← CRITICAL: Only user's stores
+        Store.user_id == current_user.id
     ).first()
     
     if not store:
@@ -164,6 +176,17 @@ async def get_product_detail(
         days_left=days_left,
         risk_level=product.risk_level or "Safe",
         low_confidence=product.low_confidence,
+        # NEW: Pricing fields 💰
+        selling_price=float(product.selling_price) if product.selling_price else None,
+        unit_cost=float(product.unit_cost) if product.unit_cost else None,
+        currency=product.currency,
+        # NEW: Calculated financial metrics 📊
+        profit_margin=product.profit_margin,
+        profit_per_unit=product.profit_per_unit,
+        inventory_value_cost=product.inventory_value_cost,
+        inventory_value_retail=product.inventory_value_retail,
+        potential_profit=product.potential_profit,
+        # Existing detail fields
         sales_data=product.sales_data,
         ai_classification=product.ai_classification,
         created_at=product.created_at,

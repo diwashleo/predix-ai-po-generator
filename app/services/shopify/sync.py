@@ -140,10 +140,11 @@ class ShopifySync:
         
         For each product:
         1. Fetch from Shopify
-        2. Create/link vendor
-        3. Classify with AI
-        4. Calculate seasonal factor
-        5. Save/update in database
+        2. Extract pricing (selling_price, unit_cost, currency)
+        3. Create/link vendor
+        4. Classify with AI
+        5. Calculate seasonal factor
+        6. Save/update in database
         
         Returns:
             Number of products synced
@@ -166,6 +167,11 @@ class ShopifySync:
                 title = sp.get("title")
                 vendor_name = sp.get("vendor", "Unknown")
                 
+                # Get currency
+                currency = sp.get("currency", "USD")
+                if not currency:
+                    currency = "USD"
+                
                 # Get first variant
                 variants = sp.get("variants", [])
                 if not variants:
@@ -176,6 +182,28 @@ class ShopifySync:
                 sku = first_variant.get("sku")
                 variant_id = str(first_variant.get("id"))
                 current_stock = first_variant.get("inventory_quantity", 0)
+                
+                # NEW: Extract selling price 💰
+                selling_price = None
+                if first_variant.get("price"):
+                    try:
+                        selling_price = float(first_variant.get("price"))
+                    except (ValueError, TypeError):
+                        print(f"   ⚠️  Invalid price for {title}")
+                
+                # NEW: Try to get cost from inventory item 💰
+                unit_cost = None
+                inventory_item_id = first_variant.get("inventory_item_id")
+                if inventory_item_id:
+                    try:
+                        inventory_item = await self.shopify_client.get_inventory_item(str(inventory_item_id))
+                        if inventory_item and "cost" in inventory_item:
+                            cost_value = inventory_item.get("cost")
+                            if cost_value:
+                                unit_cost = float(cost_value)
+                    except Exception as e:
+                        # Don't fail sync if cost fetch fails
+                        pass
                 
                 # Get or create vendor
                 vendor = self.db.query(Vendor).filter(
@@ -204,9 +232,19 @@ class ShopifySync:
                     existing_product.vendor_id = vendor.id
                     existing_product.sku = sku
                     existing_product.current_stock = current_stock
+                    existing_product.selling_price = selling_price  # NEW
+                    # Keep existing cost if new one is None
+                    existing_product.unit_cost = unit_cost if unit_cost is not None else existing_product.unit_cost  # NEW
+                    existing_product.currency = currency  # NEW
                     existing_product.updated_at = datetime.utcnow()
                     
                     product = existing_product
+                    
+                    # Show pricing info in logs
+                    price_info = f"${selling_price:.2f}" if selling_price else "N/A"
+                    cost_info = f"${unit_cost:.2f}" if unit_cost else (f"${existing_product.unit_cost:.2f}" if existing_product.unit_cost else "N/A")
+                    if products_synced < 5:  # Show first 5 for verification
+                        print(f"   ✓ Updated: {title[:40]} (Stock: {current_stock}, Price: {price_info}, Cost: {cost_info})")
                 else:
                     # Create new
                     product = Product(
@@ -216,13 +254,23 @@ class ShopifySync:
                         sku=sku,
                         title=title,
                         vendor_id=vendor.id,
-                        current_stock=current_stock
+                        current_stock=current_stock,
+                        selling_price=selling_price,  # NEW
+                        unit_cost=unit_cost,  # NEW
+                        currency=currency  # NEW
                     )
                     self.db.add(product)
+                    
+                    # Show pricing info in logs
+                    price_info = f"${selling_price:.2f}" if selling_price else "N/A"
+                    cost_info = f"${unit_cost:.2f}" if unit_cost else "N/A"
+                    if products_synced < 5:  # Show first 5 for verification
+                        print(f"   + Created: {title[:40]} (Stock: {current_stock}, Price: {price_info}, Cost: {cost_info})")
                 
                 # AI Classification (only if not classified)
                 if not product.ai_classification:
-                    print(f"   🤖 Classifying: {title[:40]}...")
+                    if products_synced < 3:  # Only log first 3
+                        print(f"   🤖 Classifying: {title[:40]}...")
                     
                     classification = await self.ai_client.classify_product(
                         title=title,
@@ -231,7 +279,8 @@ class ShopifySync:
                     )
                     
                     product.ai_classification = classification
-                    print(f"      → {classification['category']} | {classification['seasonality']}")
+                    if products_synced < 3:
+                        print(f"      → {classification['category']} | {classification['seasonality']}")
                 
                 # Calculate seasonal factor
                 if product.ai_classification:
@@ -263,9 +312,9 @@ class ShopifySync:
     
     async def sync_orders(self) -> int:
         """
-        Fetch real orders from Shopify and create sales history.
+        Fetch real orders from Shopify and create sales history WITH PRICING.
         
-        Fetches orders from last 30 days and extracts sales data for each product.
+        Fetches orders from last 30 days and extracts sales data with revenue/cost.
         
         Returns:
             Number of sales records created
@@ -300,41 +349,95 @@ class ShopifySync:
             product_map = {p.shopify_product_id: p for p in products}
             
             sales_created = 0
+            sales_updated = 0
             sales_by_product = {}  # Track sales per product for analytics
+            processed_sales = set() # Track (product_id, date, order_id) tuples we've already processed
             
             for order in orders:
                 try:
-                    # Parse order date
+                    # Parse order date and currency
                     order_date_str = order.get('created_at', '')
                     order_date = datetime.fromisoformat(order_date_str.replace('Z', '+00:00')).date()
+                    order_currency = order.get('currency', 'USD')
+                    order_id = str(order.get('id'))
                     
                     # Process each line item (product) in the order
                     for line_item in order.get('line_items', []):
                         product_id = str(line_item.get('product_id'))
                         quantity = line_item.get('quantity', 1)
                         
+                        # NEW: Extract pricing from order 💰
+                        selling_price = None
+                        if line_item.get('price'):
+                            try:
+                                selling_price = float(line_item.get('price'))
+                            except (ValueError, TypeError):
+                                print(f"   ⚠️  Invalid price in order {order_id}")
+                        
                         # Find matching product in our database
                         product = product_map.get(product_id)
                         
                         if not product:
                             continue  # Skip products not in our system
-                        
+
+                        # NEW: Create a unique key for this sale
+                        sale_key = (str(product.id), order_date, order_id)
+
+                        # NEW: Skip if we've already processed this in THIS sync
+                        if sale_key in processed_sales:
+                            continue
+
+                        # Mark as processed
+                        processed_sales.add(sale_key)
+
                         # Check if this sale already exists (avoid duplicates)
                         existing_sale = self.db.query(SalesHistory).filter(
                             SalesHistory.product_id == product.id,
-                            SalesHistory.date == order_date
+                            SalesHistory.date == order_date,
+                            SalesHistory.shopify_order_id == order_id
                         ).first()
                         
                         if existing_sale:
-                            # Update existing record (add to quantity)
-                            existing_sale.quantity_sold += quantity
+                            # Update existing record (overwrite with latest data)
+                            existing_sale.quantity_sold = quantity
+                            existing_sale.selling_price = selling_price
+                            existing_sale.unit_cost = float(product.unit_cost) if product.unit_cost else None
+                            
+                            # Recalculate totals
+                            if selling_price:
+                                existing_sale.total_revenue = quantity * selling_price
+                            
+                            if existing_sale.unit_cost:
+                                existing_sale.total_cost = quantity * existing_sale.unit_cost
+                            
+                            existing_sale.currency = order_currency
+                            sales_updated += 1
+                            # No need to add - already in database
+                            
                         else:
-                            # Create new sales record
+                            # NEW: Calculate revenue and cost 💰
+                            unit_cost = float(product.unit_cost) if product.unit_cost else None
+                            
+                            total_revenue = None
+                            if selling_price:
+                                total_revenue = quantity * selling_price
+                            
+                            total_cost = None
+                            if unit_cost:
+                                total_cost = quantity * unit_cost
+                            
+                            # Create new sales record WITH PRICING
                             sale = SalesHistory(
                                 store_id=self.store_id,
                                 product_id=product.id,
                                 date=order_date,
                                 quantity_sold=quantity,
+                                selling_price=selling_price,  # NEW
+                                unit_cost=unit_cost,  # NEW
+                                total_revenue=total_revenue,  # NEW
+                                total_cost=total_cost,  # NEW
+                                currency=order_currency,  # NEW
+                                shopify_order_id=order_id,  # NEW
                                 is_promotional=False
                             )
                             self.db.add(sale)
@@ -380,7 +483,7 @@ class ShopifySync:
             
             self.db.commit()
             
-            print(f"   ✅ Created {sales_created} real sales records")
+            print(f"   ✅ Created {sales_created} sales records, updated {sales_updated} existing records")
             print(f"   📊 Updated analytics for {len(sales_by_product)} products")
             
             return sales_created
@@ -414,7 +517,7 @@ class ShopifySync:
             if not sales_records:
                 product.risk_level = "Safe"
                 product.low_confidence = True
-                product.days_left = float('inf')
+                product.days_left = 999
                 product.daily_avg = 0.0
                 product.trend_factor = 1.0
                 product.volatility = 0.0

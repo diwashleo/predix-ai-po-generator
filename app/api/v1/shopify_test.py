@@ -4,7 +4,7 @@ These are temporary endpoints to verify Shopify integration works.
 Remove or protect these in production!
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models.store import Store
@@ -12,6 +12,7 @@ from app.db.models.user import User
 from app.api.dependencies.auth import get_current_user
 from app.services.shopify.client import ShopifyClient
 from app.services.encryption import encryption_service
+from datetime import datetime
 
 router = APIRouter(prefix="/test/shopify", tags=["shopify-test"])
 
@@ -213,7 +214,7 @@ async def test_get_orders(
 @router.get("/{store_id}/sales-data")
 async def test_extract_sales_data(
     store_id: str,
-    days: int = 30,
+    days: int = Query(30, ge=1, le=90),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -251,18 +252,60 @@ async def test_extract_sales_data(
     # Fetch orders
     orders = await client.get_orders_since(days=days)
     
-    # Extract sales data
-    sales_by_product = client.extract_sales_from_orders(orders)
+    # Extract sales data manually (since the method doesn't exist)
+    sales_by_product = {}
+    
+    for order in orders:
+        order_date_str = order.get('created_at', '')
+        try:
+            order_date = datetime.fromisoformat(order_date_str.replace('Z', '+00:00')).date()
+        except:
+            order_date = datetime.now().date()
+        
+        for line_item in order.get('line_items', []):
+            product_id = str(line_item.get('product_id'))
+            variant_id = str(line_item.get('variant_id'))
+            product_key = f"{product_id}_{variant_id}"
+            quantity = line_item.get('quantity', 1)
+            
+            try:
+                price = float(line_item.get('price', 0))
+            except (ValueError, TypeError):
+                price = 0.0
+            
+            if product_key not in sales_by_product:
+                sales_by_product[product_key] = {
+                    'product_id': product_id,
+                    'variant_id': variant_id,
+                    'title': line_item.get('title', 'Unknown'),
+                    'total_quantity': 0,
+                    'total_revenue': 0,
+                    'order_count': 0,
+                    'sales': []
+                }
+            
+            sales_by_product[product_key]['total_quantity'] += quantity
+            sales_by_product[product_key]['total_revenue'] += quantity * price
+            sales_by_product[product_key]['order_count'] += 1
+            sales_by_product[product_key]['sales'].append({
+                'date': str(order_date),
+                'quantity': quantity,
+                'price': price,
+                'order_id': order.get('id')
+            })
     
     # Convert to readable format
     sales_summary = []
-    for product_key, sales in sales_by_product.items():
-        total_quantity = sum(s["quantity"] for s in sales)
+    for product_key, data in sales_by_product.items():
         sales_summary.append({
             "product_key": product_key,
-            "total_orders": len(sales),
-            "total_quantity_sold": total_quantity,
-            "sales": sales[:5]  # Show first 5 sales for testing
+            "product_id": data['product_id'],
+            "variant_id": data['variant_id'],
+            "title": data['title'],
+            "total_orders": data['order_count'],
+            "total_quantity_sold": data['total_quantity'],
+            "total_revenue": round(data['total_revenue'], 2),
+            "recent_sales": data['sales'][:5]  # Show first 5 sales for testing
         })
     
     # Sort by most sold

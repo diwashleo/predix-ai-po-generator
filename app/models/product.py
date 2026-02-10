@@ -4,7 +4,7 @@ Define the structure of product data in API requests/responses.
 """
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
-from typing import Optional, List, Literal
+from typing import Optional, List, Literal, Dict, Any
 from datetime import datetime
 
 
@@ -93,7 +93,7 @@ class ProductBase(BaseModel):
 class ProductResponse(ProductBase):
     """
     Product response for list endpoints.
-    Includes risk analysis but not full details.
+    Includes risk analysis and pricing information.
     """
     id: str = Field(description="Product UUID")
     daily_avg: float = Field(description="Average daily sales")
@@ -105,8 +105,17 @@ class ProductResponse(ProductBase):
         description="Whether prediction confidence is low"
     )
     
-    # Change this part:
-    vendor: str = Field(description="Vendor/supplier name")
+    # NEW: Pricing fields 💰
+    selling_price: Optional[float] = Field(None, description="Selling price to customer")
+    unit_cost: Optional[float] = Field(None, description="Cost from vendor")
+    currency: str = Field(default="USD", description="Currency code")
+    
+    # NEW: Calculated financial metrics 📊
+    profit_margin: Optional[float] = Field(None, description="Profit margin percentage")
+    profit_per_unit: Optional[float] = Field(None, description="Profit per unit")
+    inventory_value_cost: Optional[float] = Field(None, description="Inventory value at cost")
+    inventory_value_retail: Optional[float] = Field(None, description="Inventory value at retail")
+    potential_profit: Optional[float] = Field(None, description="Potential profit if all sells")
 
     @field_validator("vendor", mode="before")
     @classmethod
@@ -128,7 +137,15 @@ class ProductResponse(ProductBase):
                 "daily_avg": 3.2,
                 "days_left": 7.2,
                 "risk_level": "High",
-                "low_confidence": False
+                "low_confidence": False,
+                "selling_price": 120.00,
+                "unit_cost": 45.00,
+                "currency": "USD",
+                "profit_margin": 62.5,
+                "profit_per_unit": 75.00,
+                "inventory_value_cost": 1035.00,
+                "inventory_value_retail": 2760.00,
+                "potential_profit": 1725.00
             }
         }
     )
@@ -166,6 +183,14 @@ class ProductDetail(ProductResponse):
                 "days_left": 7.2,
                 "risk_level": "High",
                 "low_confidence": False,
+                "selling_price": 120.00,
+                "unit_cost": 45.00,
+                "currency": "USD",
+                "profit_margin": 62.5,
+                "profit_per_unit": 75.00,
+                "inventory_value_cost": 1035.00,
+                "inventory_value_retail": 2760.00,
+                "potential_profit": 1725.00,
                 "sales_data": {
                     "last_30_days": [3, 2, 4, 3],
                     "daily_avg": 3.2,
@@ -207,7 +232,12 @@ class ProductListResponse(BaseModel):
                         "daily_avg": 3.2,
                         "days_left": 7.2,
                         "risk_level": "High",
-                        "low_confidence": False
+                        "low_confidence": False,
+                        "selling_price": 120.00,
+                        "unit_cost": 45.00,
+                        "currency": "USD",
+                        "profit_margin": 62.5,
+                        "inventory_value_cost": 1035.00
                     }
                 ],
                 "total": 127,

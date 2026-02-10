@@ -16,6 +16,7 @@ from app.services.rate_limiter import limiter
 from app.config import settings
 from app.db.models.store import Store
 from app.db.models.user import User
+from app.db.models.vendor_drafts import VendorDraft as VendorDraftModel
 from app.api.dependencies.auth import get_current_user
 from app.services.ai.client import AIClient
 
@@ -68,16 +69,25 @@ def get_vendor_draft_detail(
     Get detailed view of a specific vendor draft including all items.
     """
 
-    # SECURITY CHECK
+    # First, get the draft to find its store_id
+    draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
+    
+    if not draft_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+
+    # SECURITY CHECK - verify user owns this draft's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to access this draft."
         )
 
     service = VendorDraftService(db)
@@ -109,16 +119,25 @@ def convert_draft_to_po(
         - notes: Optional PO notes
     """
 
-    # SECURITY CHECK
+    # First, get the draft to find its store_id
+    draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
+    
+    if not draft_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+
+    # SECURITY CHECK - verify user owns this draft's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to convert this draft."
         )
 
     service = VendorDraftService(db)
@@ -149,16 +168,25 @@ def delete_vendor_draft(
     Delete a vendor draft (user doesn't want to proceed).
     """
 
-    # SECURITY CHECK
+    # First, get the draft to find its store_id
+    draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
+    
+    if not draft_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+
+    # SECURITY CHECK - verify user owns this draft's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to delete this draft."
         )
 
     service = VendorDraftService(db)
@@ -198,21 +226,29 @@ async def chat_about_draft(
     - "What's the total cost breakdown?"
     - "How was the Winter Jacket quantity calculated?"
     """
-       
 
-    # SECURITY CHECK
+    # First, get the draft to find its store_id
+    draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
+    
+    if not draft_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+
+    # SECURITY CHECK - verify user owns this draft's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to chat about this draft."
         )
 
-    # Get draft
+    # Get draft detail
     service = VendorDraftService(db)
     draft = service.get_draft_detail(str(draft_id))
     

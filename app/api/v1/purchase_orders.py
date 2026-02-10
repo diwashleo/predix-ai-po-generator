@@ -1,3 +1,5 @@
+#APP/api/v1/purchase_orders.py
+
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import FileResponse
 from typing import List, Optional, Literal
@@ -11,6 +13,7 @@ from app.models.purchase_order import (
 from app.services.purchase_order_service import PurchaseOrderService
 from app.db.models.store import Store
 from app.db.models.user import User
+from app.db.models.purchase_orders import PurchaseOrder
 from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
@@ -56,16 +59,26 @@ def get_purchase_order_detail(
     """
     Get detailed view of a specific purchase order.
     """
-    # SECURITY CHECK
+    
+    # First, get the purchase order to find its store_id
+    po_record = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    
+    if not po_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Purchase order {po_id} not found"
+        )
+    
+    # SECURITY CHECK - verify user owns this PO's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == po_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to access this purchase order."
         )
 
     service = PurchaseOrderService(db)
@@ -89,16 +102,25 @@ def download_po_pdf(
     Download PO as PDF.
     """
 
-    # SECURITY CHECK
+    # First, get the purchase order to find its store_id
+    po_record = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    
+    if not po_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Purchase order {po_id} not found"
+        )
+
+    # SECURITY CHECK - verify user owns this PO's store
     store = db.query(Store).filter(
-        Store.id == store_id,
+        Store.id == po_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. Store not found or you don't have permission."
+            detail="Access denied. You don't have permission to download this purchase order."
         )
 
     service = PurchaseOrderService(db)

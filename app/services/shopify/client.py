@@ -319,3 +319,36 @@ class ShopifyClient:
         print(f"✅ Found {len(locations)} location(s)")
         
         return locations
+    
+    async def get_inventory_item(self, inventory_item_id: str) -> Dict:
+        """
+        Get inventory item details (includes cost).
+        
+        Shopify stores cost information in inventory_items, not products.
+        This method fetches the cost for a specific variant.
+        
+        Args:
+            inventory_item_id: Inventory item ID from variant
+            
+        Returns:
+            Inventory item data with cost information
+            Example: {"id": 123, "cost": "45.00", "tracked": true, ...}
+        """
+        try:
+            response = await self._make_request(
+                "GET",
+                f"/inventory_items/{inventory_item_id}.json",
+                timeout=10.0
+            )
+            return response.get("inventory_item", {})
+            
+        except HTTPException as e:
+            if e.status_code == 404:
+                print(f"⚠️  Inventory item {inventory_item_id} not found")
+                return {}
+            else:
+                print(f"⚠️  Failed to fetch inventory item {inventory_item_id}: {e.detail}")
+                return {}
+        except Exception as e:
+            print(f"⚠️  Unexpected error fetching inventory item {inventory_item_id}: {e}")
+            return {}

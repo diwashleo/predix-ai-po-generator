@@ -1,6 +1,6 @@
 """
 Product database model.
-Represents a product from Shopify with risk analysis.
+Stores product data from Shopify with AI classification and risk analysis.
 """
 
 from sqlalchemy import Column, String, Integer, Numeric, Boolean, DateTime, JSON, ForeignKey
@@ -60,6 +60,22 @@ class Product(Base):
         nullable=True,
         comment="Cost per unit (if available)"
     )
+
+    # SP
+    selling_price = Column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="Selling price to customer (retail price)"
+    )
+    
+    # Currency
+    currency = Column(
+        String(3),
+        default="USD",
+        nullable=False,
+        comment="Currency code (USD, EUR, GBP, etc.)"
+    )
+
     
     # Sales analytics (cached from sales_history calculations)
     daily_avg = Column(
@@ -137,3 +153,76 @@ class Product(Base):
     
     def __repr__(self):
         return f"<Product(id={self.id}, sku={self.sku}, title={self.title}, risk={self.risk_level})>"
+
+    # CALCULATED PROPERTIES:
+    @property
+    def profit_margin(self) -> float | None:
+        """
+        Calculate profit margin percentage.
+        
+        Formula: ((selling_price - unit_cost) / selling_price) * 100
+        
+        Returns:
+            Profit margin percentage (0-100) or None if prices not available
+        """
+        if self.unit_cost and self.selling_price and self.selling_price > 0:
+            cost = float(self.unit_cost)
+            price = float(self.selling_price)
+            return ((price - cost) / price) * 100
+        return None
+
+    @property
+    def profit_per_unit(self) -> float | None:
+        """
+        Calculate profit per unit sold.
+        
+        Formula: selling_price - unit_cost
+        
+        Returns:
+            Profit per unit in currency or None
+        """
+        if self.unit_cost and self.selling_price:
+            return float(self.selling_price) - float(self.unit_cost)
+        return None
+
+    @property
+    def inventory_value_cost(self) -> float | None:
+        """
+        Calculate total inventory value at cost price.
+        
+        Formula: current_stock * unit_cost
+        
+        Returns:
+            Total value at cost or None
+        """
+        if self.unit_cost:
+            return self.current_stock * float(self.unit_cost)
+        return None
+
+    @property
+    def inventory_value_retail(self) -> float | None:
+        """
+        Calculate total inventory value at retail price.
+        
+        Formula: current_stock * selling_price
+        
+        Returns:
+            Total value at retail or None
+        """
+        if self.selling_price:
+            return self.current_stock * float(self.selling_price)
+        return None
+
+    @property
+    def potential_profit(self) -> float | None:
+        """
+        Calculate potential profit if all inventory sells.
+        
+        Formula: current_stock * (selling_price - unit_cost)
+        
+        Returns:
+            Potential profit or None
+        """
+        if self.profit_per_unit:
+            return self.current_stock * self.profit_per_unit
+        return None

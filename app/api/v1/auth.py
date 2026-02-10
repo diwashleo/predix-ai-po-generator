@@ -250,7 +250,8 @@ async def shopify_callback(
         
         # Step 9: Redirect to frontend with tokens
         # TODO: Replace with your actual frontend URL
-        frontend_url = "http://localhost:3000"  # React/Next.js default
+        # frontend_url = "http://localhost:3000"
+        frontend_url = "http://192.168.18.100:3000"  # React/Next.js default
         
         redirect_url = (
             f"{frontend_url}/auth/callback"
