@@ -9,6 +9,12 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api.v1 import products, chat, sync, auth, shopify_test, vendors, vendor_drafts, purchase_orders, auth_user, auth_google
 
+from app.api.v1.admin import auth as admin_auth
+from app.api.v1.admin import users as admin_users
+from app.api.v1.admin import stores as admin_stores
+from app.api.v1.admin import analytics as admin_analytics
+from app.api.v1.admin import system as admin_system
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # -----------------------------
@@ -100,6 +106,11 @@ app.include_router(shopify_test.router, prefix="/api/v1")
 app.include_router(vendors.router, prefix="/api/v1")
 app.include_router(vendor_drafts.router, prefix="/api/v1")
 app.include_router(purchase_orders.router, prefix="/api/v1")
+app.include_router(admin_auth.router, prefix="/api/v1/admin", tags=["admin-auth"])
+app.include_router(admin_users.router, prefix="/api/v1/admin", tags=["admin-users"])
+app.include_router(admin_stores.router, prefix="/api/v1/admin", tags=["admin-stores"])
+app.include_router(admin_analytics.router, prefix="/api/v1/admin", tags=["admin-analytics"])
+app.include_router(admin_system.router, prefix="/api/v1/admin", tags=["admin-system"])
 
 @app.get("/")
 async def root():

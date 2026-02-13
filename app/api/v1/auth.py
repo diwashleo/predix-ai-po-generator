@@ -19,6 +19,7 @@ from app.services.auth.jwt import create_access_token, create_refresh_token
 from app.services.auth.password import hash_password
 from app.services.rate_limiter import limiter
 from app.config import settings
+from app.services.email.email_service import send_welcome_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -207,6 +208,8 @@ async def shopify_callback(
         existing_store = db.query(Store).filter(
             Store.shopify_store_url == shop_domain
         ).first()
+
+        is_new_store = False
         
         if existing_store:
             print(f"♻️  Store already exists, updating...")
@@ -218,6 +221,7 @@ async def shopify_callback(
             store_id = str(existing_store.id)
         else:
             print(f"✨ Creating new store record...")
+            is_new_store = True
             # Create new store
             new_store = Store(
                 user_id=user.id,  # Link to user
@@ -235,6 +239,22 @@ async def shopify_callback(
         print(f"   Domain: {shop_domain}")
         print(f"   User: {user.email}")
         
+        # ✅ NEW: Send welcome email ONLY for new store connections
+        if is_new_store:
+            try:
+                # Extract store name from URL (e.g., "my-store" from "my-store.myshopify.com")
+                store_name = shop_domain.replace('.myshopify.com', '')
+                
+                await send_welcome_email(
+                    email=user.email,
+                    name=user.full_name or user.email.split('@')[0],
+                    store_name=store_name
+                )
+                print(f"📧 Welcome email sent to {user.email} for store {store_name}")
+            except Exception as e:
+                print(f"⚠️  Welcome email failed (non-blocking): {e}")
+                # Don't raise - email failures shouldn't block OAuth flow
+
         # Step 8: Generate JWT tokens for the user
         print(f"🎟️  Generating JWT tokens...")
         jwt_access_token = create_access_token(data={

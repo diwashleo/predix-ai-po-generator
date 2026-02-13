@@ -14,7 +14,7 @@ def create_access_token(data: Dict, expires_delta: Optional[timedelta] = None) -
     Create a JWT access token.
     
     Args:
-        data: Payload data (should include user_id, email)
+        data: Payload data (should include user_id, email, and optionally type)
         expires_delta: Custom expiration time (default: 1 hour)
         
     Returns:
@@ -27,10 +27,12 @@ def create_access_token(data: Dict, expires_delta: Optional[timedelta] = None) -
     else:
         expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     
-    to_encode.update({
-        "exp": expire,
-        "type": "access"
-    })
+    # Add expiration
+    to_encode.update({"exp": expire})
+    
+    # Only set type if not already provided (for backward compatibility)
+    if "type" not in to_encode:
+        to_encode["type"] = "access"
     
     encoded_jwt = jwt.encode(
         to_encode,
@@ -91,11 +93,11 @@ def decode_token(token: str) -> Optional[Dict]:
 
 def verify_token_type(payload: Dict, expected_type: str) -> bool:
     """
-    Verify token is of the expected type (access or refresh).
+    Verify token is of the expected type (access, refresh, or admin).
     
     Args:
         payload: Decoded token payload
-        expected_type: "access" or "refresh"
+        expected_type: "access", "refresh", or "admin"
         
     Returns:
         True if token type matches

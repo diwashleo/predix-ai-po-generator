@@ -27,3 +27,6 @@ slowapi
 google-auth==2.27.0
 google-auth-oauthlib==1.2.0
 google-auth-httplib2==0.2.0
+PyJWT
+psutil
+resend==0.8.0

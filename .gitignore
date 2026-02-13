@@ -54,3 +54,6 @@ node_modules/
 
 # Ignore wheel files
 *.whl
+
+# Docker
+docker-compose.override.yml

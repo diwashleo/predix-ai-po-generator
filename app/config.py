@@ -93,6 +93,14 @@ class Settings(BaseSettings):
     RATE_LIMIT_PRODUCTS: str
     RATE_LIMIT_DRAFTS: str
 
+    # Resend Email Settings
+    RESEND_API_KEY: str
+    MAIL_FROM: str = "onboarding@yourdomain.com"
+    MAIL_FROM_NAME: str = "Predix - Stockout Guard"
+    
+    # Frontend URL
+    FRONTEND_URL: str = "http://localhost:3000"
+
     model_config: ConfigDict = ConfigDict(
         env_file=".env",
         case_sensitive=True,

@@ -5,10 +5,14 @@ Separate from Shopify OAuth endpoints.
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timedelta
+from pydantic import BaseModel, EmailStr, Field
+import secrets
 
+from app.services.email.email_service import send_password_reset_email
 from app.db.session import get_db
 from app.db.models.user import User
+from app.db.models.password_reset import PasswordResetToken
 from app.models.auth import (
     UserRegister,
     UserLogin,
@@ -22,6 +26,16 @@ from app.services.auth.jwt import create_access_token, create_refresh_token, dec
 from app.api.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/auth/user", tags=["authentication"])
+
+
+# Pydantic models for password reset
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str = Field(..., min_length=8)
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -71,6 +85,8 @@ async def register(
     db.refresh(new_user)
     
     print(f"✅ User created: {new_user.email} (ID: {new_user.id})")
+    
+    # ❌ NO WELCOME EMAIL HERE - Welcome email will be sent after Shopify store connection
     
     # Generate tokens
     access_token = create_access_token(data={
@@ -302,6 +318,129 @@ async def get_current_user_info(
         last_login_at=current_user.last_login_at,
         stores=stores_data
     )
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Request password reset email.
+    
+    Generates a secure reset token and sends email with reset link.
+    Token expires in 1 hour.
+    
+    Body:
+        email: User's email address
+        
+    Returns:
+        Success message (always returns success to prevent email enumeration)
+    """
+    print(f"🔒 Password reset requested for: {request.email}")
+    
+    # Find user
+    user = db.query(User).filter(User.email == request.email).first()
+    
+    # Always return success (don't reveal if email exists for security)
+    if not user:
+        print(f"⚠️  User not found: {request.email}")
+        return {
+            "message": "If that email is registered, you'll receive a password reset link shortly."
+        }
+    
+    # Generate secure reset token
+    reset_token = secrets.token_urlsafe(32)
+    
+    # Save token to database
+    token_record = PasswordResetToken(
+        user_id=user.id,
+        token=reset_token,
+        expires_at=datetime.utcnow() + timedelta(hours=1)
+    )
+    
+    db.add(token_record)
+    db.commit()
+    
+    print(f"✅ Reset token generated for {user.email}")
+    
+    # Send reset email
+    try:
+        await send_password_reset_email(
+            email=user.email,
+            name=user.full_name or user.email.split('@')[0],
+            reset_token=reset_token
+        )
+        print(f"📧 Password reset email sent to {user.email}")
+    except Exception as e:
+        print(f"❌ Failed to send reset email: {e}")
+        # Don't raise - we still created the token
+    
+    return {
+        "message": "If that email is registered, you'll receive a password reset link shortly."
+    }
+
+
+@router.post("/reset-password")
+async def reset_password(
+    request: ResetPasswordRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Reset password using token from email.
+    
+    Validates the reset token and updates user's password.
+    Token can only be used once and expires in 1 hour.
+    
+    Body:
+        token: Reset token from email
+        new_password: New password (min 8 characters)
+        
+    Returns:
+        Success message
+    """
+    print(f"🔒 Password reset attempt with token")
+    
+    # Find token
+    token_record = db.query(PasswordResetToken).filter(
+        PasswordResetToken.token == request.token
+    ).first()
+    
+    if not token_record:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token"
+        )
+    
+    # Check if token is valid (not expired and not used)
+    if not token_record.is_valid():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token"
+        )
+    
+    # Get user
+    user = db.query(User).filter(User.id == token_record.user_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found"
+        )
+    
+    # Update password
+    user.password_hash = hash_password(request.new_password)
+    
+    # Mark token as used
+    token_record.used = 'Y'
+    
+    db.commit()
+    
+    print(f"✅ Password reset successful for {user.email}")
+    
+    return {
+        "message": "Password reset successful. You can now login with your new password."
+    }
 
 
 @router.post("/logout")
