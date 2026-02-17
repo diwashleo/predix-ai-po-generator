@@ -1,4 +1,5 @@
 """
+app/db/models/user.py
 User model.
 Represents app users who own Shopify stores.
 """

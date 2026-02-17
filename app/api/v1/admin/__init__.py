@@ -1,4 +1,5 @@
 """
+app/api/v1/admin/__init__.py
 Admin API router.
 Aggregates all admin endpoints.
 """

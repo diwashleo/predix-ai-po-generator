@@ -1,4 +1,5 @@
 """
+app/db/models/__init__.py
 Database models package.
 Import all models for Alembic migrations and easy access.
 """

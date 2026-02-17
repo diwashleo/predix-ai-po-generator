@@ -1,4 +1,5 @@
 """
+app/api/v1/admin/auth.py
 Admin authentication endpoints.
 """
 

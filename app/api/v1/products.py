@@ -1,4 +1,5 @@
 """
+app/api/v1/products.py
 Products API endpoints.
 Handles product listing, filtering, and detail views.
 """

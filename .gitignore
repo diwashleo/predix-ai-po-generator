@@ -1,3 +1,5 @@
+""".gitignore - Git ignore file for Predix backend
+"""
 # Python bytecode
 __pycache__/
 *.py[cod]

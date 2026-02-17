@@ -1,4 +1,5 @@
 """
+app/db/models/sales_history.py
 Sales History database model.
 Stores daily sales data for trend analysis.
 """

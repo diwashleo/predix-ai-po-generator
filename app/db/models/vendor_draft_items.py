@@ -1,4 +1,5 @@
 """
+app/db/models/vendor_draft_items.py
 Vendor Draft Item database model.
 Represents one product in a vendor draft.
 """

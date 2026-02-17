@@ -1,4 +1,5 @@
 """
+app/db/models/purchase_orders.py
 Purchase Order database model.
 Created from vendor drafts when user clicks "Create PO".
 """

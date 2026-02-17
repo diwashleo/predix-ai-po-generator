@@ -1,4 +1,5 @@
 """
+app/api/v1/admin/system.py
 Admin system health endpoints.
 Monitor system status, errors, performance.
 """

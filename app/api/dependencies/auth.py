@@ -1,3 +1,4 @@
+#app/api/dependencies/auth.py
 """
 Authentication dependencies for protected endpoints.
 """

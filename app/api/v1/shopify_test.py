@@ -1,4 +1,5 @@
 """
+app/api/v1/shopify_test.py
 Test endpoints for Shopify API.
 These are temporary endpoints to verify Shopify integration works.
 Remove or protect these in production!

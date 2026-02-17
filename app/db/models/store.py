@@ -1,4 +1,5 @@
 """
+app/db/models/store.py
 Store database model.
 Represents a Shopify store connected to Predix.
 """
@@ -45,6 +46,8 @@ class Store(Base):
         comment="trial | active | expired | cancelled"
     )
     trial_ends_at = Column(DateTime, nullable=True)
+
+    shopify_subscription_id = Column(String, nullable=True)
     
     # Settings
     settings = Column(

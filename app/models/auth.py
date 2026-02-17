@@ -1,4 +1,5 @@
 """
+app/models/auth.py
 Authentication request/response models.
 """
 

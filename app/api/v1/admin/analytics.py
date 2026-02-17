@@ -1,4 +1,5 @@
 """
+app/api/v1/admin/analytics.py
 Admin analytics endpoints.
 Platform-wide stats and insights.
 """

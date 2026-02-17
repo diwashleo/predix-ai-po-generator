@@ -1,6 +1,10 @@
 """
+app/services/shopify/sync.py
 Shopify Sync Service.
 Orchestrates the full sync process: products → AI classification → database.
+
+UPDATED: Uses GraphQL client (unitCost fetched inline with products).
+No more separate get_inventory_item() calls per product.
 """
 
 from sqlalchemy.orm import Session
@@ -23,7 +27,7 @@ class ShopifySync:
     Main sync orchestrator.
     
     Workflow:
-    1. Fetch products from Shopify
+    1. Fetch products from Shopify (GraphQL - includes unitCost inline)
     2. Classify with AI (category, seasonality)
     3. Calculate seasonal factors
     4. Fetch real orders and create sales history
@@ -45,7 +49,7 @@ class ShopifySync:
             db: Database session
             store_id: Store UUID
             shop_domain: Shopify store domain
-            access_token: Shopify access token
+            access_token: Shopify access token (encrypted)
         """
         self.db = db
         self.store_id = store_id
@@ -76,7 +80,7 @@ class ShopifySync:
             Sync summary with counts
         """
         print(f"\n{'='*60}")
-        print(f"🚀 STARTING FULL SYNC")
+        print(f"🚀 STARTING FULL SYNC (GraphQL)")
         print(f"{'='*60}\n")
         
         start_time = datetime.now()
@@ -139,12 +143,15 @@ class ShopifySync:
         Sync products from Shopify to database.
         
         For each product:
-        1. Fetch from Shopify
+        1. Fetch from Shopify (GraphQL - includes unitCost inline!)
         2. Extract pricing (selling_price, unit_cost, currency)
         3. Create/link vendor
         4. Classify with AI
         5. Calculate seasonal factor
         6. Save/update in database
+        
+        UPDATED: unitCost now comes inline with product variants from GraphQL.
+        No more separate get_inventory_item() calls per product!
         
         Returns:
             Number of products synced
@@ -153,7 +160,7 @@ class ShopifySync:
         store = self.db.query(Store).filter(Store.id == self.store_id).first()
         store_location = store.store_location or {"hemisphere": "Northern"}
         
-        # Fetch all products from Shopify
+        # Fetch all products from Shopify (GraphQL handles pagination)
         shopify_products = await self.shopify_client.get_all_products()
         
         print(f"   Found {len(shopify_products)} products in Shopify")
@@ -183,7 +190,7 @@ class ShopifySync:
                 variant_id = str(first_variant.get("id"))
                 current_stock = first_variant.get("inventory_quantity", 0)
                 
-                # NEW: Extract selling price 💰
+                # Extract selling price
                 selling_price = None
                 if first_variant.get("price"):
                     try:
@@ -191,18 +198,15 @@ class ShopifySync:
                     except (ValueError, TypeError):
                         print(f"   ⚠️  Invalid price for {title}")
                 
-                # NEW: Try to get cost from inventory item 💰
+                # =================================================
+                # GRAPHQL OPTIMIZATION: unitCost is now inline!
+                # No more separate get_inventory_item() call needed.
+                # =================================================
                 unit_cost = None
-                inventory_item_id = first_variant.get("inventory_item_id")
-                if inventory_item_id:
+                if first_variant.get("_unit_cost"):
                     try:
-                        inventory_item = await self.shopify_client.get_inventory_item(str(inventory_item_id))
-                        if inventory_item and "cost" in inventory_item:
-                            cost_value = inventory_item.get("cost")
-                            if cost_value:
-                                unit_cost = float(cost_value)
-                    except Exception as e:
-                        # Don't fail sync if cost fetch fails
+                        unit_cost = float(first_variant.get("_unit_cost"))
+                    except (ValueError, TypeError):
                         pass
                 
                 # Get or create vendor
@@ -232,10 +236,10 @@ class ShopifySync:
                     existing_product.vendor_id = vendor.id
                     existing_product.sku = sku
                     existing_product.current_stock = current_stock
-                    existing_product.selling_price = selling_price  # NEW
+                    existing_product.selling_price = selling_price
                     # Keep existing cost if new one is None
-                    existing_product.unit_cost = unit_cost if unit_cost is not None else existing_product.unit_cost  # NEW
-                    existing_product.currency = currency  # NEW
+                    existing_product.unit_cost = unit_cost if unit_cost is not None else existing_product.unit_cost
+                    existing_product.currency = currency
                     existing_product.updated_at = datetime.utcnow()
                     
                     product = existing_product
@@ -255,9 +259,9 @@ class ShopifySync:
                         title=title,
                         vendor_id=vendor.id,
                         current_stock=current_stock,
-                        selling_price=selling_price,  # NEW
-                        unit_cost=unit_cost,  # NEW
-                        currency=currency  # NEW
+                        selling_price=selling_price,
+                        unit_cost=unit_cost,
+                        currency=currency
                     )
                     self.db.add(product)
                     
@@ -326,7 +330,7 @@ class ShopifySync:
             
             print(f"   📅 Fetching orders since: {thirty_days_ago.strftime('%Y-%m-%d')}")
             
-            # Fetch orders from Shopify
+            # Fetch orders from Shopify (GraphQL handles pagination internally)
             orders = await self.shopify_client.get_orders(
                 created_at_min=thirty_days_ago_str,
                 status='any',
@@ -351,7 +355,7 @@ class ShopifySync:
             sales_created = 0
             sales_updated = 0
             sales_by_product = {}  # Track sales per product for analytics
-            processed_sales = set() # Track (product_id, date, order_id) tuples we've already processed
+            processed_sales = set()  # Track (product_id, date, order_id) tuples
             
             for order in orders:
                 try:
@@ -366,7 +370,7 @@ class ShopifySync:
                         product_id = str(line_item.get('product_id'))
                         quantity = line_item.get('quantity', 1)
                         
-                        # NEW: Extract pricing from order 💰
+                        # Extract pricing from order
                         selling_price = None
                         if line_item.get('price'):
                             try:
@@ -380,10 +384,10 @@ class ShopifySync:
                         if not product:
                             continue  # Skip products not in our system
 
-                        # NEW: Create a unique key for this sale
+                        # Create a unique key for this sale
                         sale_key = (str(product.id), order_date, order_id)
 
-                        # NEW: Skip if we've already processed this in THIS sync
+                        # Skip if we've already processed this in THIS sync
                         if sale_key in processed_sales:
                             continue
 
@@ -398,7 +402,7 @@ class ShopifySync:
                         ).first()
                         
                         if existing_sale:
-                            # Update existing record (overwrite with latest data)
+                            # Update existing record
                             existing_sale.quantity_sold = quantity
                             existing_sale.selling_price = selling_price
                             existing_sale.unit_cost = float(product.unit_cost) if product.unit_cost else None
@@ -412,10 +416,9 @@ class ShopifySync:
                             
                             existing_sale.currency = order_currency
                             sales_updated += 1
-                            # No need to add - already in database
                             
                         else:
-                            # NEW: Calculate revenue and cost 💰
+                            # Calculate revenue and cost
                             unit_cost = float(product.unit_cost) if product.unit_cost else None
                             
                             total_revenue = None
@@ -432,12 +435,12 @@ class ShopifySync:
                                 product_id=product.id,
                                 date=order_date,
                                 quantity_sold=quantity,
-                                selling_price=selling_price,  # NEW
-                                unit_cost=unit_cost,  # NEW
-                                total_revenue=total_revenue,  # NEW
-                                total_cost=total_cost,  # NEW
-                                currency=order_currency,  # NEW
-                                shopify_order_id=order_id,  # NEW
+                                selling_price=selling_price,
+                                unit_cost=unit_cost,
+                                total_revenue=total_revenue,
+                                total_cost=total_cost,
+                                currency=order_currency,
+                                shopify_order_id=order_id,
                                 is_promotional=False
                             )
                             self.db.add(sale)

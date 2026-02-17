@@ -1,3 +1,5 @@
+# backend/alembic/env.py
+# This is the Alembic environment file, which sets up the context for running migrations.
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config

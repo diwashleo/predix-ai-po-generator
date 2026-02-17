@@ -1,4 +1,5 @@
 """
+app/db/models/vendor_drafts.py
 Vendor Draft database model.
 Represents an auto-generated PO draft for one vendor.
 Contains multiple products from that vendor.

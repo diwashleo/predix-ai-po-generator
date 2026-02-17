@@ -1,4 +1,5 @@
 """
+app/db/models/product.py
 Product database model.
 Stores product data from Shopify with AI classification and risk analysis.
 """

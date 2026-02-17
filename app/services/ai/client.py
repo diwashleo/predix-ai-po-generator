@@ -1,4 +1,5 @@
 """
+app/services/ai/client.py
 AI Client - Unified interface for different AI providers.
 Supports: Groq (testing), Anthropic Claude (production)
 """

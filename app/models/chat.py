@@ -1,4 +1,5 @@
 """
+app/models/chat.py
 Chat-related Pydantic models.
 Define the structure of chat requests/responses.
 """

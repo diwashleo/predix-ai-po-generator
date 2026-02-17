@@ -1,4 +1,5 @@
 """
+app/api/v1/auth.py
 OAuth authentication endpoints.
 Handles Shopify store connection flow.
 """
@@ -14,6 +15,7 @@ from app.db.models.store import Store
 from app.db.models.user import User
 from app.services.shopify.auth import ShopifyAuth
 from app.services.shopify.client import ShopifyClient
+from app.services.shopify.webhook_manager import WebhookManager
 from app.services.encryption import encryption_service
 from app.services.auth.jwt import create_access_token, create_refresh_token
 from app.services.auth.password import hash_password
@@ -107,8 +109,9 @@ async def shopify_callback(
     3. Get shop info (including owner email)
     4. Find or create user account
     5. Link store to user
-    6. Generate JWT tokens
-    7. Redirect to frontend with tokens
+    6. Register webhooks (app/uninstalled)
+    7. Generate JWT tokens
+    8. Redirect to frontend with tokens
     
     Query Params:
         shop: Shopify store domain
@@ -238,8 +241,20 @@ async def shopify_callback(
         print(f"   Store ID: {store_id}")
         print(f"   Domain: {shop_domain}")
         print(f"   User: {user.email}")
+
+        # ============================================================
+        # Step 7.5: Auto-register webhooks (app/uninstalled, etc.)
+        # ============================================================
+        try:
+            webhook_manager = WebhookManager(shop_domain, access_token)
+            webhook_result = await webhook_manager.register_all_webhooks()
+            print(f"🔔 Webhooks registered: {webhook_result['success']}/{webhook_result['total']}")
+        except Exception as e:
+            print(f"⚠️  Webhook registration failed (non-blocking): {e}")
+            # Don't block OAuth flow if webhook registration fails
+            # Webhooks can be re-registered on next sync or manually
         
-        # ✅ NEW: Send welcome email ONLY for new store connections
+        # ✅ Send welcome email ONLY for new store connections
         if is_new_store:
             try:
                 # Extract store name from URL (e.g., "my-store" from "my-store.myshopify.com")

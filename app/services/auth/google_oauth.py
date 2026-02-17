@@ -1,4 +1,5 @@
 """
+app/services/auth/google_oauth.py
 Google OAuth utilities.
 Handles Google OAuth flow for social login.
 """

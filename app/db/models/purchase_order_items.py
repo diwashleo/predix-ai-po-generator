@@ -1,4 +1,5 @@
 """
+app/db/models/purchase_order_items.py
 Purchase Order Item database model.
 Represents one product line in a purchase order.
 """

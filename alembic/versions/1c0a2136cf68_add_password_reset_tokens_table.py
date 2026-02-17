@@ -1,4 +1,6 @@
-"""Add password reset tokens table
+"""
+backend/alembic/versions/1c0a2136cf68_add_password_reset_tokens_table.py
+Add password reset tokens table
 
 Revision ID: 1c0a2136cf68
 Revises: 2fde8157f763

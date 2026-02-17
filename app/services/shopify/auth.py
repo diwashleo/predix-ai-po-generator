@@ -1,4 +1,5 @@
 """
+app/services/shopify/auth.py
 Shopify OAuth authentication service.
 Handles the OAuth flow for connecting Shopify stores.
 """

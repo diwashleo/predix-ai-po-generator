@@ -1,4 +1,5 @@
 """
+app/db/models/vendor.py
 Vendor database model.
 Represents a supplier/vendor with learned delivery info and contact details.
 """

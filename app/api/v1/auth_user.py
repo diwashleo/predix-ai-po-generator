@@ -1,4 +1,5 @@
 """
+app/api/v1/auth_user.py
 User authentication endpoints (email/password).
 Separate from Shopify OAuth endpoints.
 """

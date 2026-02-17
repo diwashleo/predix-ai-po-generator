@@ -1,4 +1,5 @@
 """
+app/db/models/admin.py
 Admin user model.
 Separate from regular users - admins manage the platform.
 """

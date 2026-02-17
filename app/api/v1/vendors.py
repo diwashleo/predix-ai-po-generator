@@ -1,4 +1,5 @@
 """
+app/api/v1/vendors.py
 Vendor API endpoints.
 Manage vendors, contact info, and learned operational data.
 """

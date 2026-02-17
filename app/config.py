@@ -1,3 +1,8 @@
+"""
+app/config.py
+Application configuration using Pydantic BaseSettings.
+Loads settings from environment variables and .env file.
+"""
 from typing import Literal
 
 from pydantic import ConfigDict
@@ -95,11 +100,13 @@ class Settings(BaseSettings):
 
     # Resend Email Settings
     RESEND_API_KEY: str
-    MAIL_FROM: str = "onboarding@yourdomain.com"
-    MAIL_FROM_NAME: str = "Predix - Stockout Guard"
+    MAIL_FROM: str
+    MAIL_FROM_NAME: str
     
     # Frontend URL
-    FRONTEND_URL: str = "http://localhost:3000"
+    FRONTEND_URL: str
+
+    BACKEND_URL: str
 
     model_config: ConfigDict = ConfigDict(
         env_file=".env",

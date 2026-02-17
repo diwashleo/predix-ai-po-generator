@@ -1,4 +1,5 @@
 """
+app/services/rate_limiter.py
 Rate limiting service using SlowAPI.
 Prevents API abuse and protects against DDoS attacks.
 """

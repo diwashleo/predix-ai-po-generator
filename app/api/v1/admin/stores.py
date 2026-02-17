@@ -1,4 +1,5 @@
 """
+app/api/v1/admin/stores.py
 Admin endpoints for managing stores.
 """
 

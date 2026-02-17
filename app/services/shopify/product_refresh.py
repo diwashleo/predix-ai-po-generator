@@ -1,16 +1,21 @@
 """
+app/services/shopify/product_refresh.py
 On-Demand Product Refresh.
 Fetches fresh inventory data from Shopify before creating draft.
+
+UPDATED: Uses GraphQL client. unitCost comes inline with product query.
+No more separate get_inventory_item() call.
 """
 
 from sqlalchemy.orm import Session
 from datetime import datetime
-from app.services.shopify.client import ShopifyClient
+from app.services.shopify.client import ShopifyClient, gid_to_numeric
 from app.services.calculation.risk import RiskCalculator
 from app.db.models.product import Product
 from app.db.models.sales_history import SalesHistory
 from app.db.models.store import Store
 from app.services.encryption import encryption_service
+from fastapi import HTTPException
 
 
 class ProductRefresh:
@@ -37,7 +42,7 @@ class ProductRefresh:
         
         Steps:
         1. Get product from database
-        2. Fetch fresh inventory from Shopify
+        2. Fetch fresh data from Shopify (GraphQL - includes unitCost inline)
         3. Update database
         4. Recalculate risk
         5. Return updated product data
@@ -61,9 +66,7 @@ class ProductRefresh:
         if not store:
             raise ValueError(f"Store not found for product {self.product_id}")
         
-        # ==========================================
-        # SECURITY FIX: DECRYPT TOKEN BEFORE USE
-        # ==========================================
+        # SECURITY: Decrypt token before use
         try:
             decrypted_token = encryption_service.decrypt(store.shopify_access_token)
         except Exception as e:
@@ -72,7 +75,7 @@ class ProductRefresh:
                 detail=f"Failed to decrypt access token: {str(e)}"
             )
 
-        # Step 3: Fetch fresh data from Shopify
+        # Step 3: Fetch fresh data from Shopify (GraphQL)
         client = ShopifyClient(
             shop_domain=store.shopify_store_url,
             access_token=decrypted_token
@@ -93,10 +96,24 @@ class ProductRefresh:
             print(f"⚠️  Variant {product.shopify_variant_id} not found, using first variant")
             matching_variant = variants[0] if variants else {}
         
-        # Step 4: Update inventory
+        # Step 4: Update inventory and pricing
         new_stock = matching_variant.get("inventory_quantity", 0)
         product.current_stock = new_stock
         product.updated_at = datetime.utcnow()
+        
+        # GRAPHQL BONUS: Update unitCost if available inline
+        if matching_variant.get("_unit_cost"):
+            try:
+                product.unit_cost = float(matching_variant.get("_unit_cost"))
+            except (ValueError, TypeError):
+                pass
+        
+        # Update selling price if available
+        if matching_variant.get("price"):
+            try:
+                product.selling_price = float(matching_variant.get("price"))
+            except (ValueError, TypeError):
+                pass
         
         stock_changed = old_stock != new_stock
         

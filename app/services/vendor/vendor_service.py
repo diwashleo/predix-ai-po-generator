@@ -1,4 +1,5 @@
 """
+app/services/vendor/vendor_service.py
 Vendor Learning Service.
 Manages vendor information and learns from draft edits.
 

@@ -1,3 +1,4 @@
+#app/api/v1/auth_google.py
 """
 Google OAuth endpoints for "Sign in with Google".
 """

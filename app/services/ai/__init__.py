@@ -1,4 +1,5 @@
 """
+app/services/ai/__init__.py
 AI services module.
 Provides AI-powered features using Groq or Claude.
 """

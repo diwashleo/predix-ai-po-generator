@@ -1,4 +1,5 @@
 """
+app/services/encryption.py
 Encryption service for sensitive data.
 Uses Fernet (symmetric encryption) for access tokens.
 """

@@ -1,4 +1,5 @@
 """
+app/models/product.py
 Product-related Pydantic models.
 Define the structure of product data in API requests/responses.
 """

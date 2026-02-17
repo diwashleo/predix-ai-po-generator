@@ -1,4 +1,5 @@
 """
+app/services/calculation/reorder.py
 Reorder Engine - Smart quantity calculator.
 Combines risk calculation + AI intelligence to suggest optimal reorder quantities.
 

@@ -1,4 +1,5 @@
 """
+app/services/email/email_service.py
 Email service using Resend.
 Handles welcome emails, password resets, and notifications.
 """

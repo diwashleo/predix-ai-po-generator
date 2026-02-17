@@ -1,4 +1,5 @@
 """
+app/api/v1/chat.py
 Chat API endpoints.
 Handles user questions about products and vendor drafts using AI.
 """
