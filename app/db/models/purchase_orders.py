@@ -66,10 +66,31 @@ class PurchaseOrder(Base):
     # Status tracking
     status = Column(
         String(50),
-        default="draft",
+        default="created",
         nullable=False,
         index=True,
-        comment="draft | sent | received | cancelled"
+        comment="created | shared"
+    )
+    
+    # ============================================================
+    # SHAREABLE LINK FIELDS
+    # ============================================================
+    share_token = Column(
+        String(64),
+        unique=True,
+        nullable=True,
+        index=True,
+        comment="Random token for public share link"
+    )
+    shared_at = Column(
+        DateTime,
+        nullable=True,
+        comment="When the share link was first generated"
+    )
+    share_expires_at = Column(
+        DateTime,
+        nullable=True,
+        comment="Share link expiry (30 days after shared_at)"
     )
     
     # Lifecycle timestamps

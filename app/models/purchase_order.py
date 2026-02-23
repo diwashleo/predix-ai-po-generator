@@ -69,7 +69,5 @@ class PurchaseOrderDetailResponse(BaseModel):
     notes: Optional[str] = None
     items: List[PurchaseOrderItem]
     created_at: datetime
-    sent_at: Optional[datetime] = None
-    received_at: Optional[datetime] = None
     
     model_config = ConfigDict(from_attributes=True)
