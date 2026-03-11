@@ -11,21 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api.v1 import (
-    auth,
-    auth_google,
-    auth_user,
-    billing,
-    chat,
-    products,
-    public,
-    purchase_orders,
-    shopify_test,
-    sync,
-    vendor_drafts,
-    vendors,
-    webhooks,
-)
+from app.api.v1 import (auth, auth_google, auth_user, billing, chat, products,
+                        public, purchase_orders, shopify_test, sync,
+                        vendor_drafts, vendors, webhooks)
 from app.api.v1.admin import analytics as admin_analytics
 from app.api.v1.admin import auth as admin_auth
 from app.api.v1.admin import stores as admin_stores
@@ -84,10 +72,10 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        # "http://localhost:3000",
-        # "http://localhost:3001",
-        # "http://localhost:5173",
-        # "http://192.168.18.100:3000",
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:5173",
+        "http://192.168.18.100:3000",
         settings.FRONTEND_URL,
     ],
     allow_credentials=True,
