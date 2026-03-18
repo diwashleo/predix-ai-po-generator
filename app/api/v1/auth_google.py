@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from datetime import datetime
 import secrets
-
+from app.config import settings
 from app.db.session import get_db
 from app.db.models.user import User
 from app.services.auth.google_oauth import GoogleOAuth
@@ -141,10 +141,9 @@ async def google_callback(
         print(f"✅ JWT tokens generated")
         
         # Step 5: Redirect to frontend with tokens
-        frontend_url = "http://localhost:3000"  # Your frontend URL
         
         redirect_url = (
-            f"{frontend_url}/auth/callback"
+            f"{settings.FRONTEND_URL}/auth/callback"
             f"?access_token={jwt_access_token}"
             f"&refresh_token={jwt_refresh_token}"
             f"&provider=google"
