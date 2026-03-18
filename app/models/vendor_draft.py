@@ -11,13 +11,19 @@ from datetime import datetime
 
 class VendorDraftItemDetail(BaseModel):
     """Individual product in a vendor draft."""
+    id: str
     product_id: str
-    sku: Optional[str] = None  # ✅ FIXED: Make optional since SKU can be null
+    sku: Optional[str] = None
     product_name: str
     suggested_qty: int
+    user_edited_qty: Optional[int] = None
+    is_user_edited: bool = False
+    coverage_days: int = 30
     current_stock: int
     risk_level: str
     daily_sales: float
+    unit_price: float = 0
+    total_price: float = 0
     ai_reasoning: Dict = Field(default_factory=dict)
     
     model_config = ConfigDict(from_attributes=True)
@@ -59,6 +65,7 @@ class VendorDraftDetail(BaseModel):
     vendor_id: str
     vendor_name: str
     vendor_lead_time: Optional[int] = None
+    vendor_coverage_days: int = 30
     status: str
     total_products: int
     total_quantity: int
@@ -75,19 +82,26 @@ class VendorDraftDetail(BaseModel):
                 "vendor_id": "vendor-uuid-456",
                 "vendor_name": "SupplyCo",
                 "vendor_lead_time": 14,
+                "vendor_coverage_days": 30,
                 "status": "draft",
                 "total_products": 5,
                 "total_quantity": 300,
                 "estimated_cost": 9000.00,
                 "items": [
                     {
+                        "id": "item-uuid-1",
                         "product_id": "prod-uuid-1",
                         "sku": "WJ-001",
                         "product_name": "Winter Jacket",
                         "suggested_qty": 180,
+                        "user_edited_qty": None,
+                        "is_user_edited": False,
+                        "coverage_days": 30,
                         "current_stock": 10,
                         "risk_level": "High",
                         "daily_sales": 4.2,
+                        "unit_price": 35.00,
+                        "total_price": 6300.00,
                         "ai_reasoning": {
                             "base_sales": 4.2,
                             "trend_factor": 1.15,
