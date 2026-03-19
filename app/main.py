@@ -11,9 +11,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.api.v1 import (auth, auth_google, auth_user, billing, chat, products,
-                        public, purchase_orders, shopify_test, sync,
-                        vendor_drafts, vendors, webhooks)
+from app.api.v1 import products, chat, sync, auth, shopify_test, vendors, vendor_drafts, purchase_orders, auth_user, auth_google, webhooks, billing, public, dashboard
+
+from app.api.v1.admin import auth as admin_auth
+from app.api.v1.admin import users as admin_users
+from app.api.v1.admin import stores as admin_stores
 from app.api.v1.admin import analytics as admin_analytics
 from app.api.v1.admin import auth as admin_auth
 from app.api.v1.admin import stores as admin_stores
@@ -73,11 +75,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
-        "http://localhost:3001",
-        "http://localhost:5173",
-        "http://192.168.18.100:3000",
-        settings.FRONTEND_URL,
-    ],
+        settings.FRONTEND_URL
+    ],  
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -121,6 +120,7 @@ app.include_router(purchase_orders.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(public.router, prefix="/api/v1")
+app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(admin_auth.router, prefix="/api/v1/admin", tags=["admin-auth"])
 app.include_router(admin_users.router, prefix="/api/v1/admin", tags=["admin-users"])
 app.include_router(admin_stores.router, prefix="/api/v1/admin", tags=["admin-stores"])

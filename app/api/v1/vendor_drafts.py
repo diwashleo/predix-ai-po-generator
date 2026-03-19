@@ -1,9 +1,13 @@
-#app/api/v1/vendor_drafts.py
+"""
+app/api/v1/vendor_drafts.py
+Vendor Draft API endpoints.
+Handles draft listing, detail, editing items, converting to PO, and deletion.
+"""
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from typing import List, Optional, Dict, Literal
 from sqlalchemy.orm import Session
-from pydantic import UUID4
+from pydantic import UUID4, BaseModel, Field
 from app.db.session import get_db
 from app.models.vendor_draft import (
     VendorDraft,
@@ -17,16 +21,43 @@ from app.config import settings
 from app.db.models.store import Store
 from app.db.models.user import User
 from app.db.models.vendor_drafts import VendorDraft as VendorDraftModel
+from app.db.models.vendor_draft_items import VendorDraftItem
 from app.api.dependencies.auth import get_current_user
 from app.services.ai.client import AIClient
+import math
 
 router = APIRouter(prefix="/vendor-drafts", tags=["vendor-drafts"])
 
 
+# ============================================================
+# Pydantic models for item editing
+# ============================================================
+
+class EditDraftItemRequest(BaseModel):
+    """Request body for editing a draft item."""
+    suggested_qty: Optional[int] = Field(None, ge=1, description="Manual quantity override")
+    coverage_days: Optional[int] = Field(None, ge=7, le=180, description="Coverage days (7-180)")
+
+
+class EditDraftItemResponse(BaseModel):
+    """Response after editing a draft item."""
+    id: str
+    suggested_qty: int
+    user_edited_qty: Optional[int]
+    is_user_edited: bool
+    coverage_days: int
+    total_price: Optional[float]
+    message: str
+
+
+# ============================================================
+# ENDPOINTS
+# ============================================================
+
 @router.get("", response_model=List[VendorDraft])
 @limiter.limit(settings.RATE_LIMIT_DRAFTS)
 def get_vendor_drafts(
-    request: Request, # required by limiter
+    request: Request,
     store_id: UUID4 = Query(..., description="Store UUID"),
     status: Optional[Literal["draft", "converted", "expired"]] = Query("draft", description="Draft status"),
     current_user: User = Depends(get_current_user),
@@ -34,12 +65,7 @@ def get_vendor_drafts(
 ):
     """
     Get all vendor drafts for a store.
-    
-    Query params:
-        - store_id: Store UUID
-        - status: draft/converted/expired (default: draft)
     """
-
     # SECURITY CHECK
     store = db.query(Store).filter(
         Store.id == store_id,
@@ -60,7 +86,7 @@ def get_vendor_drafts(
 @router.get("/{draft_id}", response_model=VendorDraftDetail)
 @limiter.limit(settings.RATE_LIMIT_DRAFTS)
 def get_vendor_draft_detail(
-    request: Request, # required by limiter
+    request: Request,
     draft_id: UUID4,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -68,8 +94,6 @@ def get_vendor_draft_detail(
     """
     Get detailed view of a specific vendor draft including all items.
     """
-
-    # First, get the draft to find its store_id
     draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
     
     if not draft_record:
@@ -78,7 +102,7 @@ def get_vendor_draft_detail(
             detail=f"Vendor draft {draft_id} not found"
         )
 
-    # SECURITY CHECK - verify user owns this draft's store
+    # SECURITY CHECK
     store = db.query(Store).filter(
         Store.id == draft_record.store_id,
         Store.user_id == current_user.id
@@ -87,7 +111,7 @@ def get_vendor_draft_detail(
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. You don't have permission to access this draft."
+            detail="Access denied."
         )
 
     service = VendorDraftService(db)
@@ -102,24 +126,27 @@ def get_vendor_draft_detail(
     return draft
 
 
-@router.post("/{draft_id}/convert-to-po", response_model=ConvertToPOResponse)
-@limiter.limit(settings.RATE_LIMIT_DRAFTS)
-def convert_draft_to_po(
-    request: Request, # required by limiter
+@router.put("/{draft_id}/items/{item_id}", response_model=EditDraftItemResponse)
+def edit_draft_item(
     draft_id: UUID4,
-    po_request: ConvertToPORequest,
+    item_id: UUID4,
+    edit_request: EditDraftItemRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Convert vendor draft to Purchase Order.
+    Edit a draft item's quantity or coverage days.
+    
+    Behavior:
+    - If coverage_days changes → recalculate suggested_qty using stored AI reasoning
+    - If suggested_qty changes → save as user override (is_user_edited = true)
+    - If both change → use user's qty (manual override wins)
     
     Body:
-        - edited_quantities: Optional dict of {product_id: new_quantity}
-        - notes: Optional PO notes
+        - suggested_qty: Manual quantity override (optional)
+        - coverage_days: New coverage days (optional, triggers recalculation)
     """
-
-    # First, get the draft to find its store_id
+    # Get draft
     draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
     
     if not draft_record:
@@ -128,7 +155,160 @@ def convert_draft_to_po(
             detail=f"Vendor draft {draft_id} not found"
         )
 
-    # SECURITY CHECK - verify user owns this draft's store
+    # SECURITY CHECK
+    store = db.query(Store).filter(
+        Store.id == draft_record.store_id,
+        Store.user_id == current_user.id
+    ).first()
+    
+    if not store:
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    # Get item
+    item = db.query(VendorDraftItem).filter(
+        VendorDraftItem.id == item_id,
+        VendorDraftItem.vendor_draft_id == draft_id
+    ).first()
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Draft item {item_id} not found in draft {draft_id}"
+        )
+    
+    message = ""
+    
+    # CASE 1: User is manually overriding quantity (with or without coverage change)
+    if edit_request.suggested_qty is not None:
+        item.user_edited_qty = edit_request.suggested_qty
+        item.is_user_edited = True
+        message = f"Quantity manually set to {edit_request.suggested_qty} units"
+        
+        # Also update coverage if provided
+        if edit_request.coverage_days is not None:
+            item.coverage_days = edit_request.coverage_days
+            message += f" with {edit_request.coverage_days} days coverage"
+        
+        # Recalculate total price
+        final_qty = edit_request.suggested_qty
+    
+    # CASE 2: Only coverage_days changed → recalculate suggested_qty
+    elif edit_request.coverage_days is not None:
+        old_coverage = item.coverage_days or 30
+        new_coverage = edit_request.coverage_days
+        item.coverage_days = new_coverage
+        
+        # Recalculate using stored AI reasoning
+        reasoning = item.ai_reasoning or {}
+        base_sales = float(reasoning.get("base_sales", 0))
+        trend_factor = float(reasoning.get("trend_factor", 1.0))
+        seasonal_factor = float(reasoning.get("seasonal_factor", 1.0))
+        safety_days = float(reasoning.get("safety_days", 7))
+        current_stock = item.current_stock or 0
+        moq = item.moq
+        
+        if base_sales > 0:
+            # Same formula as ReorderEngine
+            new_qty = (
+                base_sales * trend_factor * seasonal_factor * new_coverage
+            ) + (base_sales * safety_days) - current_stock
+            
+            new_qty = max(1, math.ceil(new_qty))  # At least 1
+            
+            # Apply MOQ if exists
+            if moq and moq > 0 and new_qty < moq:
+                new_qty = moq
+            
+            item.suggested_qty = new_qty
+            message = f"Coverage changed to {new_coverage} days → quantity recalculated to {new_qty} units"
+        else:
+            # No sales data to recalculate — just scale proportionally
+            if old_coverage > 0:
+                scale = new_coverage / old_coverage
+                new_qty = max(1, math.ceil(item.suggested_qty * scale))
+                item.suggested_qty = new_qty
+                message = f"Coverage changed to {new_coverage} days → quantity scaled to {new_qty} units"
+            else:
+                message = f"Coverage changed to {new_coverage} days (quantity unchanged — no sales data)"
+        
+        # Reset user edit since AI recalculated
+        item.user_edited_qty = None
+        item.is_user_edited = False
+        final_qty = item.suggested_qty
+    
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either suggested_qty or coverage_days to update"
+        )
+    
+    # Recalculate total price
+    if item.unit_price:
+        item.total_price = final_qty * float(item.unit_price)
+    
+    # Update the parent draft totals
+    _update_draft_totals(db, draft_record)
+    
+    db.commit()
+    db.refresh(item)
+    
+    print(f"📝 Draft item updated: {message}")
+    
+    return EditDraftItemResponse(
+        id=str(item.id),
+        suggested_qty=item.suggested_qty,
+        user_edited_qty=item.user_edited_qty,
+        is_user_edited=item.is_user_edited,
+        coverage_days=item.coverage_days,
+        total_price=float(item.total_price) if item.total_price else None,
+        message=message
+    )
+
+
+def _update_draft_totals(db: Session, draft: VendorDraftModel):
+    """
+    Recalculate draft totals after an item is edited.
+    """
+    items = db.query(VendorDraftItem).filter(
+        VendorDraftItem.vendor_draft_id == draft.id
+    ).all()
+    
+    total_qty = 0
+    total_cost = 0.0
+    
+    for item in items:
+        # Use final_qty (user override or AI suggestion)
+        qty = item.user_edited_qty if item.is_user_edited and item.user_edited_qty else item.suggested_qty
+        total_qty += qty
+        if item.unit_price:
+            total_cost += qty * float(item.unit_price)
+    
+    draft.total_quantity = total_qty
+    draft.total_cost = total_cost
+    draft.total_items = len(items)
+
+
+@router.post("/{draft_id}/convert-to-po", response_model=ConvertToPOResponse)
+@limiter.limit(settings.RATE_LIMIT_DRAFTS)
+def convert_draft_to_po(
+    request: Request,
+    draft_id: UUID4,
+    po_request: ConvertToPORequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Convert vendor draft to Purchase Order.
+    """
+    draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
+    
+    if not draft_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Vendor draft {draft_id} not found"
+        )
+
+    # SECURITY CHECK
     store = db.query(Store).filter(
         Store.id == draft_record.store_id,
         Store.user_id == current_user.id
@@ -137,7 +317,7 @@ def convert_draft_to_po(
     if not store:
         raise HTTPException(
             status_code=403,
-            detail="Access denied. You don't have permission to convert this draft."
+            detail="Access denied."
         )
 
     service = VendorDraftService(db)
@@ -159,16 +339,14 @@ def convert_draft_to_po(
 @router.delete("/{draft_id}")
 @limiter.limit(settings.RATE_LIMIT_DRAFTS)
 def delete_vendor_draft(
-    request: Request, # required by limiter
+    request: Request,
     draft_id: UUID4,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Delete a vendor draft (user doesn't want to proceed).
+    Delete a vendor draft.
     """
-
-    # First, get the draft to find its store_id
     draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
     
     if not draft_record:
@@ -177,20 +355,16 @@ def delete_vendor_draft(
             detail=f"Vendor draft {draft_id} not found"
         )
 
-    # SECURITY CHECK - verify user owns this draft's store
+    # SECURITY CHECK
     store = db.query(Store).filter(
         Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You don't have permission to delete this draft."
-        )
+        raise HTTPException(status_code=403, detail="Access denied.")
 
     service = VendorDraftService(db)
-    
     deleted = service.delete_draft(str(draft_id))
     
     if not deleted:
@@ -205,7 +379,7 @@ def delete_vendor_draft(
 @router.post("/{draft_id}/chat", response_model=dict)
 @limiter.limit(settings.RATE_LIMIT_DRAFTS)
 async def chat_about_draft(
-    request: Request, # required by limiter
+    request: Request,
     draft_id: UUID4,
     message: str = Query(..., min_length=3, max_length=500),
     product_id: Optional[UUID4] = Query(None, description="Ask about specific product in draft"),
@@ -214,20 +388,7 @@ async def chat_about_draft(
 ):
     """
     Ask questions about a specific vendor draft.
-    
-    This is a convenience endpoint that automatically loads draft context.
-    
-    Query params:
-        - message: User's question
-        - product_id: Optional - ask about specific product in draft
-    
-    Examples:
-    - "Why are these quantities so high?"
-    - "What's the total cost breakdown?"
-    - "How was the Winter Jacket quantity calculated?"
     """
-
-    # First, get the draft to find its store_id
     draft_record = db.query(VendorDraftModel).filter(VendorDraftModel.id == draft_id).first()
     
     if not draft_record:
@@ -236,19 +397,15 @@ async def chat_about_draft(
             detail=f"Vendor draft {draft_id} not found"
         )
 
-    # SECURITY CHECK - verify user owns this draft's store
+    # SECURITY CHECK
     store = db.query(Store).filter(
         Store.id == draft_record.store_id,
         Store.user_id == current_user.id
     ).first()
     
     if not store:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You don't have permission to chat about this draft."
-        )
+        raise HTTPException(status_code=403, detail="Access denied.")
 
-    # Get draft detail
     service = VendorDraftService(db)
     draft = service.get_draft_detail(str(draft_id))
     
@@ -270,9 +427,7 @@ async def chat_about_draft(
     product_data = {}
     draft_reasoning = {}
     
-    # If asking about specific product
     if product_id:
-        # Find the product in draft items
         item = next((i for i in draft["items"] if i["product_id"] == str(product_id)), None)
         if item:
             product_data = {
@@ -285,7 +440,6 @@ async def chat_about_draft(
             }
             draft_reasoning = item.get("ai_reasoning", {})
     
-    # Generate AI response
     ai_client = AIClient()
     response_text = await ai_client.explain_inventory_reasoning(
         user_question=message,

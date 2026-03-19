@@ -15,7 +15,7 @@ from app.db.session import Base
 class Vendor(Base):
     """
     Vendor/supplier model.
-    Stores both operational data (lead time) and contact information.
+    Stores both operational data (lead time, coverage, MOQ) and contact information.
     """
     __tablename__ = "vendors"
     
@@ -33,11 +33,23 @@ class Vendor(Base):
     # Vendor basic info
     name = Column(String(255), nullable=False)
     
-    # ===== Learned operational data (from drafts) =====
+    # ===== Operational data =====
     lead_time_days = Column(
         Integer,
         nullable=True,
         comment="Days from order to delivery (learned from drafts)"
+    )
+    default_coverage_days = Column(
+        Integer,
+        default=30,
+        server_default="30",
+        nullable=False,
+        comment="Default coverage days for reorder drafts (user-configurable)"
+    )
+    moq = Column(
+        Integer,
+        nullable=True,
+        comment="Minimum order quantity"
     )
     
     # ===== Contact information =====
@@ -81,7 +93,7 @@ class Vendor(Base):
     purchase_orders = relationship("PurchaseOrder", back_populates="vendor")
     
     def __repr__(self):
-        return f"<Vendor(id={self.id}, name={self.name}, lead_time={self.lead_time_days})>"
+        return f"<Vendor(id={self.id}, name={self.name}, lead_time={self.lead_time_days}, coverage={self.default_coverage_days})>"
     
     @property
     def has_contact_info(self) -> bool:

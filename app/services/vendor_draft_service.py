@@ -2,8 +2,6 @@
 app/services/vendor_draft_service.py
 Vendor Draft Service.
 Handles vendor draft operations (get, convert to PO, delete).
-
-FIXED: Changed from async to sync to match SQLAlchemy session.
 """
 
 from typing import List, Optional, Dict
@@ -33,13 +31,6 @@ class VendorDraftService:
     ) -> List[Dict]:
         """
         Get all vendor drafts for a store.
-        
-        Args:
-            store_id: Store UUID
-            status: draft/converted/expired
-            
-        Returns:
-            List of vendor drafts with summary info
         """
         drafts = self.db.query(VendorDraft).options(
             joinedload(VendorDraft.vendor)
@@ -84,13 +75,19 @@ class VendorDraftService:
         item_details = []
         for item in items:
             item_details.append({
+                "id": str(item.id),
                 "product_id": str(item.product_id),
-                "sku": item.product.sku or "",  # ✅ FIXED: Default to empty string if None
+                "sku": item.product.sku or "",
                 "product_name": item.product.title,
                 "suggested_qty": item.suggested_qty,
+                "user_edited_qty": item.user_edited_qty,
+                "is_user_edited": item.is_user_edited or False,
+                "coverage_days": item.coverage_days or 30,
                 "current_stock": item.current_stock,
                 "risk_level": item.risk_level,
                 "daily_sales": float(item.daily_sales or 0),
+                "unit_price": float(item.unit_price or 0),
+                "total_price": float(item.total_price or 0),
                 "ai_reasoning": item.ai_reasoning or {}
             })
         
@@ -99,6 +96,7 @@ class VendorDraftService:
             "vendor_id": str(draft.vendor_id),
             "vendor_name": draft.vendor.name,
             "vendor_lead_time": draft.vendor.lead_time_days,
+            "vendor_coverage_days": draft.vendor.default_coverage_days or 30,
             "status": draft.status,
             "total_products": draft.total_products,
             "total_quantity": draft.total_quantity,
@@ -116,18 +114,8 @@ class VendorDraftService:
     ) -> Dict:
         """
         Convert vendor draft to Purchase Order.
-        
-        Args:
-            draft_id: Draft UUID
-            edited_quantities: Dict of {product_id: new_quantity}
-            notes: Optional PO notes
-            
-        Returns:
-            Created PO details
+        Uses final_qty (user override or AI suggestion) for each item.
         """
-        from sqlalchemy.exc import IntegrityError  # ← ADD THIS IMPORT AT TOP
-        
-        # Get draft
         draft = self.db.query(VendorDraft).filter(
             VendorDraft.id == draft_id
         ).first()
@@ -138,7 +126,6 @@ class VendorDraftService:
         if draft.status != "draft":
             raise ValueError(f"Draft is already {draft.status}")
         
-        # Get draft items
         draft_items = self.db.query(VendorDraftItem).filter(
             VendorDraftItem.vendor_draft_id == draft_id
         ).all()
@@ -146,18 +133,12 @@ class VendorDraftService:
         if not draft_items:
             raise ValueError("Draft has no items")
         
-        # ==========================================
-        # RETRY LOGIC FOR PO NUMBER GENERATION
-        # ==========================================
         max_retries = 3
         purchase_order = None
         
         for retry_attempt in range(max_retries):
             try:
-                # Generate PO number (new attempt each retry)
                 po_number = self._generate_po_number(draft.store_id)
-                
-                # Create Purchase Order
                 po_id = str(uuid.uuid4())
                 
                 total_quantity = 0
@@ -171,7 +152,7 @@ class VendorDraftService:
                     vendor_draft_id=draft_id,
                     vendor_name=draft.vendor.name,
                     vendor_lead_time_days=draft.vendor.lead_time_days,
-                    status="draft",
+                    status="created",
                     total_items=len(draft_items),
                     notes=notes,
                     created_at=datetime.utcnow()
@@ -179,18 +160,19 @@ class VendorDraftService:
                 
                 self.db.add(purchase_order)
                 
-                # Create PO items
                 for draft_item in draft_items:
                     product = draft_item.product
                     
-                    # Use edited quantity if provided
-                    quantity = edited_quantities.get(
-                        str(draft_item.product_id), 
-                        draft_item.suggested_qty
-                    ) if edited_quantities else draft_item.suggested_qty
+                    # Use final_qty: user override if edited, otherwise AI suggestion
+                    if draft_item.is_user_edited and draft_item.user_edited_qty is not None:
+                        quantity = draft_item.user_edited_qty
+                    elif edited_quantities and str(draft_item.product_id) in edited_quantities:
+                        quantity = edited_quantities[str(draft_item.product_id)]
+                    else:
+                        quantity = draft_item.suggested_qty
                     
                     unit_price = product.unit_cost or 0.0
-                    item_total = quantity * unit_price
+                    item_total = quantity * float(unit_price)
                     
                     po_item = PurchaseOrderItem(
                         id=str(uuid.uuid4()),
@@ -209,49 +191,41 @@ class VendorDraftService:
                     total_quantity += quantity
                     total_cost += item_total
                 
-                # Update PO totals
                 purchase_order.total_quantity = total_quantity
                 purchase_order.total_cost = total_cost
                 
-                # Mark draft as converted
+                # Calculate expected delivery from vendor lead time
+                if draft.vendor.lead_time_days:
+                    from datetime import timedelta
+                    purchase_order.expected_delivery_date = (
+                        datetime.utcnow() + timedelta(days=draft.vendor.lead_time_days)
+                    )
+                
                 draft.status = "converted"
-                draft.converted_to_po_id = str(po_id)  # Store as string
+                draft.converted_to_po_id = str(po_id)
                 draft.converted_at = datetime.utcnow()
                 
-                # Try to commit
                 self.db.commit()
                 
-                # If we got here, success! Break out of retry loop
                 print(f"✅ PO {po_number} created successfully (attempt {retry_attempt + 1})")
                 break
                 
             except IntegrityError as e:
-                # PO number collision detected
                 self.db.rollback()
-                
                 if retry_attempt < max_retries - 1:
-                    # Not the last attempt, try again
                     print(f"⚠️  PO number collision on attempt {retry_attempt + 1}, retrying...")
                     continue
                 else:
-                    # Last attempt failed
-                    print(f"❌ Failed to generate unique PO number after {max_retries} attempts")
                     raise ValueError(
-                        f"Failed to create unique PO number after {max_retries} attempts. "
-                        "Please try again or contact support."
+                        f"Failed to create unique PO number after {max_retries} attempts."
                     ) from e
-            
             except Exception as e:
-                # Any other error
                 self.db.rollback()
-                print(f"❌ Error creating PO: {e}")
                 raise ValueError(f"Failed to create Purchase Order: {str(e)}") from e
         
-        # If purchase_order is None, something went very wrong
         if purchase_order is None:
             raise ValueError("Failed to create Purchase Order - unexpected error")
         
-        # Refresh to get latest data
         self.db.refresh(purchase_order)
         
         return {
@@ -265,15 +239,7 @@ class VendorDraftService:
         }
     
     def delete_draft(self, draft_id: str) -> bool:
-        """
-        Delete a vendor draft.
-        
-        Args:
-            draft_id: Draft UUID
-            
-        Returns:
-            True if deleted, False if not found
-        """
+        """Delete a vendor draft."""
         draft = self.db.query(VendorDraft).filter(
             VendorDraft.id == draft_id
         ).first()
@@ -281,37 +247,20 @@ class VendorDraftService:
         if not draft:
             return False
         
-        # Delete draft items first (cascade should handle this)
         self.db.query(VendorDraftItem).filter(
             VendorDraftItem.vendor_draft_id == draft_id
         ).delete()
         
-        # Delete draft
         self.db.delete(draft)
         self.db.commit()
         
         return True
     
     def _generate_po_number(self, store_id: str) -> str:
-        """
-        Generate unique PO number: PO-2025-001
-        
-        Args:
-            store_id: Store UUID
-            
-        Returns:
-            PO number string
-            
-        Note:
-            This generates a candidate number. The unique constraint on 
-            po_number will enforce uniqueness. If collision occurs,
-            the caller should retry.
-        """
+        """Generate unique PO number: PO-2026-001"""
         year = datetime.utcnow().year
         
-        # Try up to 10 different numbers
         for attempt in range(10):
-            # Count existing POs for this year
             count = self.db.query(PurchaseOrder).filter(
                 and_(
                     PurchaseOrder.store_id == store_id,
@@ -319,11 +268,9 @@ class VendorDraftService:
                 )
             ).count()
             
-            # Generate next number with attempt offset
             next_number = count + 1 + attempt
             po_number = f"PO-{year}-{next_number:03d}"
             
-            # Double-check this number doesn't exist
             existing = self.db.query(PurchaseOrder).filter(
                 PurchaseOrder.po_number == po_number
             ).first()
@@ -331,10 +278,8 @@ class VendorDraftService:
             if not existing:
                 return po_number
         
-        # If we exhausted all attempts, use timestamp as fallback
         import time
-        timestamp = int(time.time() * 1000) % 100000  # Last 5 digits of ms timestamp
+        timestamp = int(time.time() * 1000) % 100000
         fallback_number = f"PO-{year}-{timestamp}"
-        
         print(f"⚠️  Using fallback PO number: {fallback_number}")
         return fallback_number
